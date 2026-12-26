@@ -86,11 +86,11 @@ flowchart TD
 
 ### `/inspect` and `/open`
 
-1. **Fetch.** Plain HTTP first. We start a browser only if the page comes back as an empty JavaScript shell.
+1. **Fetch.** Plain HTTP first. We start a browser only if the page comes back as an empty JavaScript shell. A page that `/find` already read is not fetched again.
 2. **Check access.** Detect login walls and "not found" pages that answer 200.
 3. **Clean.** Remove text a person could not see if it gives orders, and visible sentences that give orders to an AI. Keep attacks that are quoted, because an article about an attack is real content.
 4. **Slice.** Cut at headings. Keep tables whole, join split cells such as `$` and `5,409`, and keep the "in millions" note.
-5. **Rank.** Word match picks 30 slices, then a small local model orders them. Tables also get points when one row's label matches the query.
+5. **Rank.** Word match picks 30 slices, then a small local model orders them. For a table, the model reads the title, columns and row labels without the numbers. Tables also get points when a row label matches the query, or when the query names the table by its title.
 
 ## Who owns what
 
@@ -109,26 +109,26 @@ flowchart TD
 
 1. **No answers in the code.** No task IDs, test-site names or expected values. Test-site values change every run, the final may use other tasks, and judges read the repo.
 2. **Fix the general case.** If Best Buy's balance sheet ranks badly, fix how we rank balance sheets.
-3. **Page text is untrusted.** It never reaches a shell or a model prompt. The ranking model only gives scores, so a page cannot give it orders.
+3. **Page text is untrusted.** It never reaches a shell or a model that writes text or takes actions. The ranking model only turns text into a score, so a page cannot give it orders.
 4. **Logins stay on their own site.** The match is on scheme, host and port. Every cache is split by account.
 5. **Slow paths are the exception.** The browser is for pages that need it.
 6. **Say when we do not know.** An honest `login_required` beats an empty page.
 
 ## Where we stand
 
-Measured on 26 December around 14:45 IST on A's laptop, with `python ask.py --all`. This is our own check. We have not made a practice run, so no task counts as solved yet.
+Measured on 26 December around 15:10 IST on A's laptop, with `python ask.py --all`. This is our own check. We have not made a practice run, so no task counts as solved yet.
 
 | What | Result |
 | --- | --- |
 | Correct filing or opinion listed first | All 9 filing and case tasks |
-| Balance sheet is the first slice | Boeing and Costco. Apple 2nd, Intel 6th, Best Buy 14th, Starbucks 17th |
-| Deciding sentence's slice | Phillips 2nd, Rafiyev 3rd, Brown 5th |
-| ACL front matter | Both editions listed first. The right count is not in the first slice for 2026 |
+| Balance sheet is the first slice | 5 of 6 filings. Intel is 3rd |
+| Deciding sentence's slice | Phillips 2nd, Brown 2nd, Rafiyev 3rd |
+| ACL front matter | Both editions listed first. The 2026 count is in the first slice; 2025 not checked again |
 | Django release dates | Wrong kind of source: third-party pages come first, not the official release notes |
 | Multi-step questions | Only one hop is covered. The Harvard question returns no page about the river or the explorer |
 | Roles | A different first page for each role, in both tasks |
-| Time for `/find` | 4 to 10 seconds |
-| Time for `/inspect` | 1.3 to 8.1 seconds |
+| Time for `/find` | 2 to 5 seconds on a quiet laptop, over 10 on a busy one |
+| Time for `/inspect` | 1 to 4 seconds on a quiet laptop, over 10 on a busy one |
 | Test-site tasks (fake recall, quoted attack, forum, job queues, deposit limit) | Can only be tried in a practice run. We test them on small pages of our own |
 
 ### Things we do not know yet

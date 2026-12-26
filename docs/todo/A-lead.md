@@ -17,6 +17,7 @@
 
 **Why first:** nothing we have built has been graded. The run also shows us exactly what the grader sends.
 
+- [ ] First run `python -m pytest -q tests` and `python ask.py --all`. Do this before every run
 - [ ] Agree on the public participant, team and engine names, and a contact email. The three names appear on the leaderboard
 - [ ] Always use the same team name and network
 - [ ] Stop your local server, then run:
@@ -27,7 +28,8 @@ MODE=practice NAME="..." TEAM_NAME="..." EMAIL="..." ENGINE_NAME="..." \
 ```
 
 - [ ] Keep the resume handle and result link private
-- [ ] Read `logs/requests.jsonl` and answer the three open questions at the end of [ARCHITECTURE.md](../ARCHITECTURE.md)
+- [ ] Read `logs/requests.jsonl` and answer the open questions at the end of [ARCHITECTURE.md](../ARCHITECTURE.md): the exact query, how many slices it opens and in what order, and one or many `/find` calls for multi-step tasks
+- [ ] Check where our tokens go: long outlines, or several slices opened because the first was wrong. Shorten the outline only if the outline is the problem
 - [ ] Add the row to [RUNS.md](../RUNS.md) and send B and C their failure reasons
 
 **Done when:** each failed task has a reason and an owner.
@@ -87,13 +89,19 @@ MODE=practice NAME="..." TEAM_NAME="..." EMAIL="..." ENGINE_NAME="..." \
 
 ## 7. Blocker 8: speed (by 23:00)
 
-**State:** `/find` takes 4 to 10 seconds and `/inspect` 1.3 to 8.1. The ranking model takes about 1.1 seconds of each `/inspect`, and parsing a filing under 1 second. Find out where the rest goes.
+**State:** on a quiet laptop, `/find` takes 2 to 5 seconds and `/inspect` 1 to 4 for the filing, case, ACL and Django tasks. With other work running, both took over 10. The ranking model takes about 1 second of each `/inspect`.
+
+- [x] `/inspect` reuses the page that `/find` already read. Before, every web page was fetched twice
 
 - [ ] Log the time for search, page reading and ranking inside `find`
+- [ ] Give `/find` one overall deadline, well under its 19-second limit, and return what we have when it passes
+- [ ] Make the order stable. One mobile kitchen query changed its first page between two sweeps; slow pages that miss the time limit are the likely cause
 - [ ] Stop waiting for slow candidates once enough good ones are in. Each page may take up to 4 seconds now
 - [ ] Time 10 plain pages and 1 page that needs a browser. Plain pages should fetch in under 1 second and must never start the browser
 - [ ] Add a test that a plain page is fetched without the browser
 - [ ] Count the requests we send to a test site for one `/find`. Keep it low, because `forbidden_request` is a failure reason
+
+- [ ] Run benchmarks with nothing else running on the laptop
 
 **Done when:** `/find` stays under 6 seconds and `/inspect` under 4 for every line of `ask.py --all`.
 

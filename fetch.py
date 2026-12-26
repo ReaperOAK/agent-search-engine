@@ -166,7 +166,8 @@ class Fetcher:
         lock = self.locks.setdefault(key, asyncio.Lock())
         async with lock:
             if key not in self.cache:
-                page = await self._get(url, account, render)
+                plain = self.cache.get((url, account_key(account), False)) if render else None
+                page = plain if plain and not self.needs_browser(plain) else await self._get(url, account, render)
                 if page.status >= 500:
                     return page
                 if len(self.cache) > 400:
@@ -184,7 +185,7 @@ class Fetcher:
                 page = await self.render(page, account)
             except Exception as e:  # a failed render still leaves the plain page
                 page.headers["x-render-error"] = type(e).__name__
-        if "html" in page.ctype and len(page.body) < 2_000_000:
+        if "html" in page.ctype:
             page.css, page.css_partial = await self.styles(page, account)
         return page
 
@@ -265,9 +266,9 @@ class Fetcher:
             await ctx.close()
 
     async def styles(self, page, account):
-        """Same-host stylesheets, needed to see which text a person could not see."""
+        """Stylesheets, needed to see which text a person could not see. The login goes only to its own site."""
         urls = [urljoin(page.url, n.attributes.get("href") or "") for n in HTML(page.text).css("link[rel~=stylesheet][href]")]
-        urls = list(dict.fromkeys(u for u in urls if origin(u) == origin(page.url)))
+        urls = list(dict.fromkeys(urls))
 
         async def one(u):
             try:

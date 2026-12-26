@@ -11,41 +11,38 @@
 - [x] Case law by citation: right opinion for all 3 case tasks
 - [x] ACL Anthology, newest two editions
 
-## 1. Start here: the right slice is not first (by 17:30)
-
-**Why first:** this one function decides 9 of the 20 practice tasks. We already return the right page in all of them.
+## 1. Start here: the deciding sentence is not first (by 16:30)
 
 Rank of the slice that settles the question, measured on 26 December:
 
-| Task | Rank now | Rank without `ASK` | Rank with only the quoted claim |
-| --- | --- | --- | --- |
-| A7-06 Best Buy | 14 | 2 | |
-| A7-08 Starbucks | 17 | 5 | |
-| A1-12 Intel | 6 | 7 | |
-| A1-11 Apple | 2 | not measured | |
-| A2-10 Brown | 5 | 2 | 3 |
-| A2-05 Rafiyev | 3 | 3 | 1 |
-| A2-08 Phillips | 2 | 2 | 8 |
+| Task | First version | Now |
+| --- | --- | --- |
+| A1-07 Boeing, A1-08 Costco | 1 | 1 |
+| A1-11 Apple | 2 | 1 |
+| A7-06 Best Buy | 14 | 1 |
+| A7-08 Starbucks | 17 | 1 |
+| A1-12 Intel | 6 | 3 |
+| A2-10 Brown | 5 | 2 |
+| A2-08 Phillips | 2 | 2 |
+| A2-05 Rafiyev | 3 | 3 |
 
-**Cause 1, filings.** `ASK` should cut endings such as "Answer in millions of dollars". But it cuts everything from the word "give" to the end. So "From the Consolidated Balance Sheets in Best Buy's Form 10-K, give Merchandise inventories and Total current assets" loses the part that says what to look for.
+**Done for filings.** `ASK` cut the real question off at the word "give"; it now cuts only endings such as "Answer in millions of dollars". The ranking model now reads a table's title, columns and row labels without the numbers (`gist`). A table whose title is named in the query gets a plus (`named_in`).
 
-**Cause 2, statements.** Even with the full query, exhibit lists and notes that repeat the words "Consolidated Balance Sheets" beat the balance sheet itself.
+**Left for you: opinions.** The words around the claim ("a brief cites", "answer supported or contradicted") add noise. Using only the quoted claim puts Rafiyev 1st but Phillips 8th, so neither form is enough alone.
 
-**Cause 3, opinions.** The words around the claim ("a brief cites", "answer supported or contradicted") add noise. Using the claim alone helps two cases and hurts Phillips, so neither form is enough. Try scoring with both and adding the scores.
-
-- [ ] Write a test for `ASK`: the format instruction goes and the question stays
-- [ ] Give tables more weight when several row labels match the query, and when the title is the statement the query names
-- [ ] Put a dated column in the score: the table should have the date that the query asks for
-- [ ] For a quoted claim, rank with the claim and with the full query, then combine
-- [ ] Prefer the court's own words. A sentence with "we hold" or "we conclude" beats one that describes another court or a party's argument
-- [ ] Measure again after each change:
+- [x] Test and fix for `ASK`; compact text and title bonus for tables
+- [ ] For a quoted claim, rank with the claim and with the full query, then combine the scores
+- [ ] Prefer the court's own ruling: "we hold", "we conclude", "we affirm", "we reverse". Go easy on passages that describe another court or a party ("argues that", "contends that")
+- [ ] Try five other opinions, so that we do not tune for three cases
+- [ ] Intel: wait for B's title cleanup, then measure again. Its balance sheet is titled after an image file and the wrong statement
+- [ ] If filings still go wrong after that: each newer filing folder has a `FilingSummary.xml` that lists its main statements by name. It costs one more request, and older filings may not have it
 
 ```bash
-python ask.py --all A1
-python ask.py --rank "URL of the filing" "the full prompt" "Total current assets"
+python ask.py --all A2
+python ask.py --rank "URL of the page" "the full prompt" "words from the slice you want"
 ```
 
-**Done when:** the right slice is first in all 9 filing and case tasks, and no task got worse. B is cleaning up slice titles at the same time, so measure again when that is merged.
+**Done when:** the right slice is first in all 9 filing and case tasks, and no task got worse.
 
 ## 2. H-MH-02 and H-MH-04: one answer needs several pages (by 20:00)
 
@@ -56,6 +53,8 @@ python ask.py --rank "URL of the filing" "the full prompt" "Total current assets
 - [ ] Ask A what the grader sends (task 1 in A's file). If it calls `/find` once per step, make sure each step works alone. If it calls once with the whole question, continue here
 - [ ] Split the question into parts with simple rules: names, "the person whom ... is named after", "was born", "founded", "dedication"
 - [ ] Search each part at the same time, then mix the results so each part has a page in the first three or four
+- [ ] Some parts depend on others: the river must be known before the explorer. Search for the first part, take the names and links from the best page's opening paragraph, then search for the next part
+- [ ] Consider Wikipedia's search API as a direct source. We tried it: 0.5 to 1 second, no key. It finds the right article for "Eiffel Tower named after", "Statue of Liberty dedication" and "Harvard University founded". It does **not** find the river from its description, so that step needs normal web search
 - [ ] Prefer pages that state the fact plainly, such as an encyclopedia entry. Britannica refused our plain request with 403; Wikipedia answers in about 0.5 seconds
 - [ ] The slice with the birth year or founding year must come first on its page
 - [ ] Test with two questions of your own, on other topics
@@ -70,6 +69,7 @@ python ask.py --rank "URL of the filing" "the full prompt" "Total current assets
 
 - [ ] Build a small test site: the original rule, two amendments with effective dates, a suspension notice with start and end dates, and a future change. Add a search page, because the grader gives us `source.search_url`
 - [ ] Search must return the suspension and every amendment, not only the page with the best word match
+- [ ] Read the date in the question. Never prefer the newest page only because it is new: compare each rule's effective dates with the date asked
 - [ ] The agent needs the dates to decide. Keep "effective from" and "suspended until" in the same slice as the number
 - [ ] Say it in `why`, for example "Takes effect 1 Jan 2027, after the date asked"
 - [ ] A page about a future change must not come before the rule in force
@@ -105,4 +105,4 @@ The final may use other companies, cases and conferences.
 
 ## Starter prompt for Claude Code
 
-> Read CLAUDE.md, docs/ARCHITECTURE.md and docs/todo/C-sources-handin.md. Work on task 1. Start with `ASK` in find.py: write a failing test showing that "From the Consolidated Balance Sheets in X's Form 10-K, give Inventories and Total current assets" keeps the item names, and that "Answer in millions of dollars." is removed. Fix it, run the whole suite, then run `python ask.py --all A7` and show me the first four slices for each filing.
+> Read CLAUDE.md, docs/ARCHITECTURE.md and docs/todo/C-sources-handin.md. Work on task 1, the part about opinions. First run `python ask.py --all A2` and note where the deciding slice ranks. In find.py, when the query holds a quoted claim, score slices with the claim and with the full query, and combine them. Write a failing test first, with an invented opinion. Run the whole suite, then compare the ranks for all three cases and for the filings in `python ask.py --all A7`.

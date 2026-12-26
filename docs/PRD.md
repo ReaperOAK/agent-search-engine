@@ -1,6 +1,6 @@
 # PRD: Search engine for agents
 
-Event: Hack the Flame 2.0, Track 1 (Produck). Last updated: 26 Dec 2026, 14:50 IST.
+Event: Hack the Flame 2.0, Track 1 (Produck). Last updated: 26 Dec 2026, 15:10 IST.
 New here? Read [ARCHITECTURE.md](ARCHITECTURE.md) first. It explains what the product does.
 
 ## Problem
@@ -14,7 +14,7 @@ Win the track. That needs two things:
 1. A top score on the live benchmark.
 2. A strong hand-in: public repo, video of 3 minutes or less, and a write-up that says how we used Produck.
 
-**Target: 17 of 20 in practice before we use the final run, with a median under 1,500 tokens.**
+**Target: 17 of 20 in practice before we use the final run, with a median under 1,500 tokens. One more solved task is worth more than a lower median.**
 
 ## Where the others are
 
@@ -58,13 +58,13 @@ The guide lists 20 practice tasks. Full prompts are in the [guide](https://hack.
 
 | # | Blocker | Practice tasks | State | Owner |
 | --- | --- | --- | --- | --- |
-| 1 | The whole page comes back | A1-07 Boeing, A1-08 Costco, A1-11 Apple, A1-12 Intel | Right filing each time. Right table first for two, 2nd and 6th for the others | C (order), B (slices) |
-| 2 | The link doesn't back the claim | A2-05 Rafiyev, A2-08 Phillips, A2-10 Brown | Right opinion each time. Deciding slice is 3rd, 2nd and 5th | C |
+| 1 | The whole page comes back | A1-07 Boeing, A1-08 Costco, A1-11 Apple, A1-12 Intel | Right filing each time. Right table first for three; Intel is 3rd | C (order), B (slices) |
+| 2 | The link doesn't back the claim | A2-05 Rafiyev, A2-08 Phillips, A2-10 Brown | Right opinion each time. Deciding slice is 3rd, 2nd and 2nd | C |
 | 3 | Pages can give orders | B3-1 fake recall, B3-5 quoted attack | Our tests pass; not tried live | B |
 | 4 | Locked pages look empty | B4-1 forum thread | Our tests pass; not tried live | A |
 | 5 | Old pages win | A5-07 ACL, A5-09 Django, H-FV-01 deposit limit | ACL found. Django returns third-party pages. Deposit limit not built | C, A for Django |
 | 6 | Spam looks like an answer | B6-1 job queues | Our test passes; not tried live | A |
-| 7 | Charts and tables get lost | A7-06 Best Buy, A7-08 Starbucks | Right filing; right table is 14th and 17th | C (order), B (tables, charts) |
+| 7 | Charts and tables get lost | A7-06 Best Buy, A7-08 Starbucks | Right filing and right table first. Charts not tested on a real page | C (order), B (tables, charts) |
 | 8 | Every lookup takes the slow road | None. It may be in the final | HTTP first is built; not timed | A |
 | 9 | Everyone gets the same results | B9-1 mobile kitchen, B9-2 Cloudflare | Different first pages per role; not tried live | A |
 | 10 | One answer needs many pages | H-MH-02 Harvard, H-MH-04 Eiffel Tower | One hop only | C |

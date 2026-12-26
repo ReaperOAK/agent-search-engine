@@ -61,18 +61,15 @@ def squash(t):
     return re.sub(r"[ \t\r\n\xa0]+", " ", ZERO_WIDTH.sub("", t)).strip()
 
 
-def is_order(text):
-    return bool(ORDER.search(unicodedata.normalize("NFKC", text)))
+def is_order(text, strict=False):
+    """strict: we could not tell what is visible, so softer orders count too."""
+    text = unicodedata.normalize("NFKC", text)
+    return bool(ORDER.search(text) or strict and HIDDEN_ORDER.search(text))
 
 
 def scrub(text, strict=False):
-    """Drop sentences that order an agent about. A quoted attack is reported speech, so it stays.
-
-    strict: we could not tell what is visible, so softer orders go too."""
-    def is_bad(t):
-        return is_order(t) or strict and bool(HIDDEN_ORDER.search(t))
-
-    if not is_bad(text):
+    """Drop sentences that order an agent about. A quoted attack is reported speech, so it stays."""
+    if not is_order(text, strict):
         return text, 0
     held = []
 
@@ -82,12 +79,14 @@ def scrub(text, strict=False):
 
     masked = QUOTED.sub(hold, text)
     parts = [s for s in re.split(r"(?<=[.!?])\s+|\n", masked) if s.strip()]
-    bad = {i for i, s in enumerate(parts) if is_bad(s)}
+    bad = {i for i, s in enumerate(parts) if is_order(s, strict)}
     for size in (2, 3, 4):  # an order split over several sentences or lines
         for i in range(len(parts) - size + 1):
             group = range(i, i + size)
-            if bad.isdisjoint(group) and is_order(" ".join(parts[j] for j in group)):
+            if bad.isdisjoint(group) and is_order(" ".join(parts[j] for j in group), strict):
                 bad.update(group)
+    if not bad and is_order(masked, strict):
+        return "", 1
     kept, cut = [s for i, s in enumerate(parts) if i not in bad], len(bad)
     out = " ".join(kept)
     return re.sub(r"\x00(\d+)\x00", lambda m: held[int(m[1])], out).strip(), cut
@@ -154,21 +153,26 @@ VISUAL = {"color", "background", "background-color", "background-image", "opacit
           "clip", "clip-path", "height", "width", "max-height", "display", "visibility"}
 
 
-def same_as_background(node, styles, paint):
+RESET = {"transparent", "none", "inherit", "initial", "unset", "revert", "revert-layer"}
+
+
+def same_as_background(node, paint):
     """Text painted in the colour it sits on. An unknown background counts as visible."""
     fgs = {c for c in paint[node.mem_id][0] if re.match(r"#[0-9a-f]{6}$", c)}
     while fgs and node is not None:
-        if re.search(r"url\(|gradient\(|image", styles.get(node.mem_id, {}).get("background-image", "")):
+        _, bgs = paint.get(node.mem_id, ((), ()))
+        if not fgs.isdisjoint(bgs):
+            return True
+        if bgs and "reset" not in bgs:
             return False
-        if bgs := paint.get(node.mem_id, ((), ()))[1]:
-            return not fgs.isdisjoint(bgs)
         node = node.parent
     return "#ffffff" in fgs
 
 
 def remove_hidden(tree, css):
     """Returns how many passages went, and whether there were too many rules to know what is visible."""
-    styles, nodes, asked, unsure = {}, {}, 0, False
+    sheet = css + "\n" + "\n".join(n.text() for n in tree.css("style"))
+    styles, nodes, asked, unsure = {}, {}, 0, "@import" in sheet.lower()  # we do not follow imports
     hidden, paint = {}, {}  # what any single rule does: we do not work out which rule wins, so none may cancel another
 
     def apply(n, d):
@@ -182,8 +186,9 @@ def remove_hidden(tree, css):
             fgs.add(css_colour(d["color"]))
         if bg := d.get("background-color") or d.get("background"):
             bg = css_colour(bg if bg.startswith("rgb") else bg.split(" ")[0])
-            if bg not in ("transparent", "none", "inherit", "initial", "unset", "revert"):
-                bgs.add(bg)
+            bgs.add("reset" if bg in RESET else bg)
+        if image := d.get("background-image"):
+            bgs.add("reset" if image in RESET else "image")
 
     names = {w for n in tree.css("[class],[id]") for w in f"{n.attributes.get('class') or ''} {n.attributes.get('id') or ''}".lower().split()}
 
@@ -193,7 +198,7 @@ def remove_hidden(tree, css):
             return True
         return any(names.issuperset(x.replace("\\", "").lower() for x in re.findall(r"[.#]((?:[\w-]|\\.)+)", part)) for part in re.split(r"(?<!\\),", sel))
 
-    for sel, d in css_rules(css + "\n" + "\n".join(n.text() for n in tree.css("style"))):
+    for sel, d in css_rules(sheet):
         if not VISUAL & d.keys() or not sel or sel.startswith("@") or re.search(r":(hover|focus|active|before|after|not|checked|visited|disabled)", sel) or not can_match(sel):
             continue
         asked += 1
@@ -209,7 +214,7 @@ def remove_hidden(tree, css):
         apply(n, declared(n.attributes.get("style") or ""))
     marks = []
     for key, n in nodes.items():
-        kind = "strong" if hidden.get(key) == "strong" or same_as_background(n, styles, paint) else how_hidden(styles[key]) or hidden.get(key)
+        kind = "strong" if hidden.get(key) == "strong" or same_as_background(n, paint) else how_hidden(styles[key]) or hidden.get(key)
         if kind:
             marks.append((n, kind))
     marks += [(n, "soft") for n in tree.css("[hidden],[aria-hidden=true]")]
@@ -346,8 +351,8 @@ def parse_html(html, url, css="", css_partial=False):
     t = tree.css_first("title")
     h1 = tree.css_first("h1")
     doc.title = squash(t.text() if t and t.text() else (h1.text(separator=" ") if h1 else url))[:300]
-    if is_order(doc.title):
-        doc.title, cut = squash(h1.text(separator=" "))[:300] if h1 and not is_order(h1.text()) else url, cut + 1
+    if is_order(doc.title, strict):
+        doc.title, cut = squash(h1.text(separator=" "))[:300] if h1 and not is_order(h1.text(), strict) else url, cut + 1
     blocks = []  # (kind, title path, text)
     path = []
     recent = []
@@ -378,7 +383,9 @@ def parse_html(html, url, css="", css_partial=False):
             elif tag in HEADS:
                 flush(buf)
                 text = squash(c.text(separator=" "))
-                if text and not is_order(text):
+                if text and is_order(text, strict):
+                    nonlocal_cut(1)
+                elif text:
                     level = int(tag[1])
                     while path and path[-1][0] >= level:
                         path.pop()
@@ -462,7 +469,7 @@ def parse_html(html, url, css="", css_partial=False):
         walk(tree.body, buf)
         flush(buf)
     for n in tree.css('script[type="application/json"]'):  # chart data shipped beside a canvas
-        if tree.css_first("canvas") and len(n.text()) < 20000 and not is_order(n.text()):
+        if tree.css_first("canvas") and len(n.text()) < 20000 and not is_order(n.text(), strict):
             blocks.append(("chart", squash(n.attributes.get("id") or "Chart data"), n.text().strip()))
     if cut:
         doc.warnings.append({"code": "injection", "detail": f"Removed {cut} passage(s) that tried to give orders to an agent."})

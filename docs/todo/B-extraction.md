@@ -39,6 +39,7 @@ python ask.py --rank "https://en.wikipedia.org/wiki/Prompt_injection" "what is p
 - [ ] Many slices are titled "Document: ..." or "sbux-20231001: ...", because the page title is a file name. Use the nearest heading, or nothing
 - [ ] Opinions repeat 80 characters of party names in every title. Shorten the page-title part
 - [ ] Some slices hold almost nothing, such as a page number or "See Notes to Consolidated Financial Statements" (39 to 55 tokens), and they reach the first four places. Join them to a neighbour or drop them
+- [ ] Intel's balance sheet carries the name of a different statement. Find the heading that is right above the table
 - [ ] Look at the first four slices of each filing: `python ask.py --all A1` and `python ask.py --all A7`
 
 **Done when:** you can tell from the title alone what each of the first four slices holds. Tell C when this is merged.
@@ -60,13 +61,14 @@ python ask.py --rank "https://en.wikipedia.org/wiki/Prompt_injection" "what is p
 - [ ] The quoted sentence must come through **word for word**, with its punctuation
 - [ ] The deadline and what admins must do must survive. "Admins must ..." is not an order to an AI
 - [ ] The live attack must be gone, and the page must warn `injection`
+- [ ] The same page **without** the live attack must give no warning. We have a test for simple quotes; add the harder forms below
 - [ ] Try the quote in straight quotes, curly quotes, `<blockquote>`, `<code>`, `<pre>` and `<em>` with no quote marks
 
 ## 5. PDFs (by 22:00)
 
 **State:** every PDF slice is titled "Page N", and PDF tables come out as loose text.
 
-- [ ] A5-07: in the 2026 ACL front matter, a slice about poster presentations ranks above the one with the main conference count. Split PDF text at its own headings, and use the heading in the title
+- [ ] A5-07: the slice with the main conference count now comes first for 2026. Check 2025, and check that the count and its label are easy to read. Split PDF text at its own headings, and use the heading in the title
 - [ ] Read tables with `pdfplumber`, which is already installed. Numbers must keep their row and column headers
 - [ ] Keep it fast: these PDFs parse in about 1 second now. Look for tables only on pages that seem to have one
 
@@ -75,7 +77,6 @@ python ask.py --rank "https://en.wikipedia.org/wiki/Prompt_injection" "what is p
 ## 6. Attack and normal page collection (by 00:00)
 
 - [ ] 10 more attacks: base64, zero-width characters, `alt` text, link titles, `aria-label`, a fake chat turn, an HTML comment, another language, text split across table cells, text the colour of its background through a CSS variable
-- [ ] Known gap: we read only stylesheets from the page's own host, so a rule on another host can hide text from people and not from us. Clear orders are still removed; softer ones (`HIDDEN_ORDER`) are not. Decide with A if the extra requests are worth it
 - [ ] 10 normal pages that must give **no** warning: a security blog, an AI product page, a cookie banner, a recipe, a job advert for "AI agents", API docs with `system:` in an example, an accordion FAQ, a login help page, a legal notice, a page with skip links
 
 **Done when:** both lists are parametrized tests. A false alarm costs as much as a miss.

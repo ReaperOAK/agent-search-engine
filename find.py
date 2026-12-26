@@ -37,7 +37,7 @@ def bm25(query, texts):
 
 
 DATA_ROW = re.compile(r"^\| ?[^|]{0,140}\|.*\| ?[$(\u20b9\u20ac\u00a3]*-?\d[\d,.]*[)%]* ?\|")  # a short label, then at least one number
-ASK = re.compile(r"\b(?:answer|give|cite|report|return)\b[^.?!]*[.?!]?\s*$", re.I)
+ASK = re.compile(r"\s*\b(?:answer|give|report|return)\b(?: (?:the|your))?(?: answer)? in (?:thousands|millions|billions)\b[^.?!]*[.?!]?\s*$", re.I)  # the format wanted, not the question
 
 
 def row_match(query, slices):
@@ -54,6 +54,23 @@ def row_match(query, slices):
     return out
 
 
+def gist(s):
+    """What the ranking model reads. A table's labels say what it holds; its numbers only fill the model's window."""
+    if s.kind != "table":
+        return f"{s.title}\n{s.content}"
+    lines = s.content.split("\n")
+    rows = [r.split("|")[1:-1] for r in lines if r.startswith("|") and not set(r) <= set("| -")]
+    intro = dict.fromkeys([s.title, *(x for x in lines if x and not x.startswith("|"))])
+    return f"{' | '.join(intro)} | Columns: {' | '.join(rows[0]) if rows else ''} | Rows: " + "; ".join(r[0].strip() for r in rows[1:] if r)
+
+
+def named_in(query, s):
+    """The query names this table by its title, such as "Consolidated Balance Sheets"."""
+    plain = lambda t: " ".join(re.findall(r"[a-z]+", t.lower()))
+    title = plain(s.title)
+    return s.kind == "table" and " " in title and f" {title} " in f" {plain(query)} "
+
+
 def rank_slices(query, slices, keep=200, deep=30):
     query = ASK.sub("", query).strip() or query
     texts = [f"{s.title}\n{s.content}" for s in slices]
@@ -61,9 +78,9 @@ def rank_slices(query, slices, keep=200, deep=30):
     lex = [a + 12 * b for a, b in zip(bm25(query, texts), rows)]
     order = sorted(range(len(slices)), key=lambda i: -lex[i])
     top = order[:deep]
-    sem = rerank(query, [texts[i] for i in top])
+    sem = rerank(query, [gist(slices[i]) for i in top])
     peak = max(lex, default=0) or 1
-    score = {i: s + 0.5 * lex[i] / peak + rows[i] for i, s in zip(top, sem)}
+    score = {i: s + 0.5 * lex[i] / peak + rows[i] + 0.5 * named_in(query, slices[i]) for i, s in zip(top, sem)}
     return [slices[i] for i in sorted(top, key=lambda i: -score[i]) + order[deep:]][:keep]
 
 
