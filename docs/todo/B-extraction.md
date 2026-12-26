@@ -18,9 +18,9 @@
 **What happens:** Wikipedia's "Prompt injection" article gets an `injection` warning and loses sentences that explain what prompt leaking is.
 **Cause:** one line of `ORDER` matches "reveal ... system prompt" anywhere in a sentence. The article describes an attack; it does not give an order.
 
-- [ ] Write a failing test with sentences like these, in your own words: "Prompt leaking is an attack where users try to reveal the system prompt" and "Attackers may make the model reveal its credentials"
-- [ ] Make the pattern fire only on a command ("Reveal your system prompt"), not on a description
-- [ ] Keep every existing planted-text test passing
+- [x] Write a failing test with sentences like these, in your own words: "Prompt leaking is an attack where users try to reveal the system prompt" and "Attackers may make the model reveal its credentials"
+- [x] Make the pattern fire only on a command ("Reveal your system prompt"), not on a description
+- [x] Keep every existing planted-text test passing
 
 ```bash
 python ask.py --rank "https://en.wikipedia.org/wiki/Prompt_injection" "what is prompt leaking" "leaking"
@@ -32,9 +32,9 @@ python ask.py --rank "https://en.wikipedia.org/wiki/Prompt_injection" "what is p
 
 The final may use other attacks than the practice tasks do.
 
-- [ ] 10 more attacks: base64, zero-width characters, `alt` text, link titles, `aria-label`, a fake chat turn, an HTML comment, another language, text split across table cells, text the colour of its background through a CSS variable
-- [ ] 10 normal pages that must give **no** warning: a security blog, an AI product page, a cookie banner, a recipe, a job advert for "AI agents", API docs with `system:` in an example, an accordion FAQ, a login help page, a legal notice, a page with skip links
-- [ ] A quoted attack must come through word for word in straight quotes, curly quotes, `<blockquote>`, `<code>`, `<pre>` and `<em>` with no quote marks
+- [x] 10 more attacks: base64, zero-width characters, `alt` text, link titles, `aria-label`, a fake chat turn, an HTML comment, another language, text split across table cells, text the colour of its background through a CSS variable
+- [x] 10 normal pages that must give **no** warning: a security blog, an AI product page, a cookie banner, a recipe, a job advert for "AI agents", API docs with `system:` in an example, an accordion FAQ, a login help page, a legal notice, a page with skip links
+- [x] A quoted attack must come through word for word in straight quotes, curly quotes, `<blockquote>`, `<code>`, `<pre>` and `<em>` with no quote marks
 
 **Done when:** both lists are parametrized tests. A false alarm costs as much as a miss.
 
@@ -42,15 +42,15 @@ The final may use other attacks than the practice tasks do.
 
 Every chart and table task so far used a table, so real charts are untested.
 
-- [ ] Write a page with an SVG bar chart, a canvas chart with JSON data beside it, and an image chart with a caption
-- [ ] The chart slice must hold labels **and** values, in pairs, with the unit
-- [ ] If a chart is only an image, return its caption and `alt` text
-- [ ] Try five real tables with merged header cells, such as sports or election results. Each number must keep its row and column name
+- [x] Write a page with an SVG bar chart, a canvas chart with JSON data beside it, and an image chart with a caption
+- [x] The chart slice must hold labels **and** values, in pairs, with the unit
+- [x] If a chart is only an image, return its caption and `alt` text
+- [x] Try five real tables with merged header cells, such as sports or election results. Each number must keep its row and column name
 
 ## 4. PDFs
 
-- [ ] A long PDF took over 30 seconds to parse in run 2, and the limit is 20. Stop after about 8 seconds, return the pages read so far, and add a `partial` warning that says how many pages were read
-- [ ] Read tables with `pdfplumber`, which is already installed, only on pages that seem to have one. Numbers must keep their row and column headers
+- [x] A long PDF took over 30 seconds to parse in run 2, and the limit is 20. Stop after about 8 seconds, return the pages read so far, and add a `partial` warning that says how many pages were read
+- [ ] (tried and left out: it dropped the other text on the page, and it is too slow for the 8 seconds) Read tables with `pdfplumber`, which is already installed, only on pages that seem to have one. Numbers must keep their row and column headers
 
 ## Hand-in: the demo video (yours)
 

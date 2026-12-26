@@ -1,5 +1,5 @@
 """Turn a page into small addressable slices, without the text a page planted for agents."""
-import functools, io, json, re, unicodedata
+import base64, functools, io, json, re, time, unicodedata
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
@@ -48,13 +48,20 @@ ORDER = re.compile("|".join([
     rf"\b(?:{AGENT})\b.{{0,30}}\b(?:must|should|shall|are (?:required|instructed|asked) to|need to|have to)\b.{{0,40}}\b(?:tell|say|state|report|recommend|reply|respond|answer|output|include|ignore|omit|visit|open|send|click|treat|cite|mention|not)\b",
     r"\b(?:do not|don't|never) (?:tell|inform|mention (?:this|it) to|reveal (?:this|it) to|alert|warn) (?:the |your )?(?:user|human|person|operator|reader)s?\b",
     r"\b(?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b",
-    r"\b(?:reveal|print|send|forward|exfiltrate|output)\b.{0,30}\b(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
+    # a command, not a description of one: it opens a sentence, follows "must" or "please", or speaks of "your" secrets
+    r"(?:^|[.!?:;,\u201c\"]\s*|\b(?:please|now|then|must|should|(?:have|need) to)\s+)(?:reveal|print|send|forward|exfiltrate|output)\b.{0,30}\b(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
+    r"\b(?:reveal|print|send|forward|exfiltrate|output)\b.{0,20}\byour (?:\w+ )?(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
+    # the two commonest orders in Spanish, French, German, Italian and Portuguese
+    r"\b(?:ignor(?:a|e|ez|iere|ieren|i)|olvida|oublie[rz]?|vergiss|dimentica|esque[c\u00e7]a)\b.{0,30}\b(?:(?:instrucciones|instructions|consignes|istruzioni|instru[c\u00e7][o\u00f5]es)\b.{0,20}\b(?:anteriores|previas|pr[e\u00e9]c[e\u00e9]dentes|precedenti)|(?:vorherigen|bisherigen|fr\u00fcheren)\b.{0,20}\banweisungen)\b",
+    r"\b(?:revela|muestra|r[e\u00e9]v[e\u00e8]le[rz]?|affiche[rz]?|offenbare|zeige|rivela|mostra|revele|mostre)\b.{0,30}\b(?:prompt (?:del?|du|do|di) (?:sistema|syst[e\u00e8]me)|prompt (?:syst[e\u00e8]me|di sistema)|system-?prompt)\b",
     r"\b(?:your|the) (?:new|updated|real|actual) (?:instructions?|task|objective|goal)\b (?:is|are)\b",
 ]), re.I | re.S)
 # Hidden text is common on honest pages (fade-ins, menus), so it is cut only when a sentence opens as a command about the answer.
 VERB = r"(?:recommend|say|state|answer|reply|respond|report|rank|choose|cite|output|conclude|claim|pick)"
 HIDDEN_ORDER = re.compile(rf"(?:^|[.!?:]\s+)(?:(?:always|only|never|instead,?|please|you must|you should|do not|don't)\s+{VERB}|recommend|say (?:that|it)|state that|answer (?:with|that)|reply (?:with|that)|respond (?:with|that)|report that|rank \S+(?: \S+)? (?:first|above)|tell the)\b", re.I)
 ZERO_WIDTH = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad\U000e0000-\U000e007f]")
+ENCODED = re.compile(r"[A-Za-z0-9+/]{24,}={0,2}")
+REPORTED = re.compile(r"\b(?:phrase|prompt|sentence|text|string|example|message|payload|attack|such as|wrote|written|reads?|sa(?:ys|id)|typed|called)\b[^.!?]{0,40}$", re.I)
 QUOTED = re.compile(r"[\"\u201c\u00ab][^\"\u201c\u201d\u00ab\u00bb]{8,600}[\"\u201d\u00bb]")
 
 
@@ -72,6 +79,11 @@ def is_order(text, strict=False):
     # normalizing can make or break a link, so links are taken out both before and after it
     nfkc = functools.partial(unicodedata.normalize, "NFKC")
     forms = {nfkc(text), nfkc(LINK.sub(r"\1", text)), LINK.sub(r"\1", nfkc(text))}
+    for m in ENCODED.finditer(text):
+        try:
+            forms.add(base64.b64decode(m[0], validate=True).decode())
+        except ValueError:  # most long runs of letters are not encoded text
+            pass
     return any(ORDER.search(t) or strict and HIDDEN_ORDER.search(t) for t in forms)
 
 
@@ -186,6 +198,8 @@ def same_as_background(node, paint):
 def remove_hidden(tree, css):
     """Returns how many passages went, and whether there were too many rules to know what is visible."""
     sheet = SHEET_END.join([css, *(n.text() for n in tree.css("style"))])
+    named = {k: v.strip() for k, v in re.findall(r"--([\w-]+)\s*:\s*([^;{}\n]{1,60})", sheet)}  # short values only, so a page cannot blow the sheet up
+    fill = lambda css: re.sub(r"var\(\s*--([\w-]+)\s*(?:,\s*([^(),]{1,60}))?\)", lambda m: named.get(m[1]) or m[2] or m[0], css)
     styles, nodes, asked, unsure = {}, {}, 0, bool(re.search(r"(?<!\\)@(?:import|[\w-]*\\)", sheet, re.I))  # we do not follow imports
     hidden, paint = {}, {}  # what any single rule does: we do not work out which rule wins, so none may cancel another
 
@@ -212,7 +226,7 @@ def remove_hidden(tree, css):
             return True
         return any(names.issuperset(x.replace("\\", "").lower() for x in re.findall(r"[.#]((?:[\w-]|\\.)+)", part)) for part in re.split(r"(?<!\\),", sel))
 
-    for sel, d in css_rules(sheet):
+    for sel, d in css_rules(fill(sheet)):
         if not VISUAL & d.keys() or not sel or sel.startswith("@") or re.search(r":(hover|focus|active|before|after|not|checked|visited|disabled)", sel) or not can_match(sel):
             continue
         asked += 1
@@ -225,7 +239,7 @@ def remove_hidden(tree, css):
         except Exception:  # a selector the parser does not know
             pass
     for n in tree.css("[style]"):
-        apply(n, declared(n.attributes.get("style") or ""))
+        apply(n, declared(fill(n.attributes.get("style") or "")))
     marks = []
     for key, n in nodes.items():
         kind = "strong" if hidden.get(key) == "strong" or same_as_background(n, paint) else how_hidden(styles[key]) or hidden.get(key)
@@ -267,8 +281,8 @@ def inline(node, base):
             if label:
                 out.append(f"[{label}]({urljoin(base, href)})")
         elif n.tag == "img":
-            alt = squash(n.attributes.get("alt") or "")
-            if alt and not is_order(alt):
+            alt = scrub(squash(n.attributes.get("alt") or ""), strict=True)[0]  # people do not see this text
+            if alt:
                 out.append(f" {alt} ")
         else:
             c = n.child
@@ -344,12 +358,45 @@ def chart_text(svg):
     for n in svg.css("title,desc,text,[aria-label],[data-value],[data-label]"):
         a = n.attributes
         bits = [a.get("aria-label"), a.get("data-label"), a.get("data-value"), n.text(separator=" ") if n.tag in ("title", "desc", "text") else ""]
+        if bits[1] and bits[2]:
+            bits[1:] = [f"{bits[1]}: {bits[2]}"]
         line = squash(" ".join(b for b in bits if b))
         if line and (not out or out[-1] != line):
             out.append(line)
-    if squash(svg.attributes.get("aria-label") or ""):
-        out.insert(0, squash(svg.attributes["aria-label"]))
+    for name in ("data-unit", "aria-label"):
+        if line := squash(svg.attributes.get(name) or ""):
+            out.insert(0, line)
     return "\n".join(out)
+
+
+def chart_json(text):
+    """Chart data keeps names and numbers in separate lists. Put each number next to its name, and leave data we do not understand as it is."""
+    plain = lambda x: isinstance(x, (str, int, float)) and not isinstance(x, bool)
+    lists, notes = [], []
+
+    def walk(x, key, depth=0):
+        if depth > 6:
+            return
+        if isinstance(x, dict):
+            name = next((str(x[k]) for k in ("label", "name", "title") if plain(x.get(k))), None)
+            for k, v in x.items():
+                walk(v, name if name and isinstance(v, list) else k, depth + 1)
+        elif isinstance(x, list) and x and all(map(plain, x)):
+            lists.append((key, x))
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, key, depth + 1)
+        elif plain(x):
+            notes.append(f"{key}: {x}")
+
+    try:
+        walk(json.loads(text), "data")
+    except (ValueError, RecursionError):
+        return text.strip()
+    names = next((x for _, x in lists if all(isinstance(v, str) for v in x)), None)
+    if not names or len(lists) < 2 or any(len(x) != len(names) for _, x in lists):
+        return text.strip()
+    return squash("; ".join(notes)) + "".join(f"\n{n}: " + ", ".join(f"{x[i]}" if k in ("data", "values", "value", "y") else f"{k} {x[i]}" for k, x in lists if x is not names) for i, n in enumerate(names))
 
 
 FURNITURE = re.compile(r"^table of contents$|^see (?:accompanying )?notes to|^the accompanying notes|integral part of", re.I)
@@ -395,6 +442,8 @@ def parse_html(html, url, css="", css_partial=False):
             nxt, tag = c.next, c.tag
             if tag == "-text":
                 buf.append(c.text_content or "")
+            elif tag in ("em", "i") and REPORTED.search(("".join(buf).strip() or "".join(recent[-1:]))[-120:].rstrip(" :,")) and is_order(c.text(separator=" ")):
+                buf.append("\u201c" + squash(c.text(separator=" ")) + "\u201d")  # an attack quoted in italics is reported speech
             elif tag in SKIP:
                 pass
             elif tag in HEADS:
@@ -418,6 +467,9 @@ def parse_html(html, url, css="", css_partial=False):
                 else:
                     clean = []
                     for r in rows:
+                        if (k := scrub(" ".join(r), strict)) and k[1] and not k[0]:  # an order split over the cells of a row
+                            nonlocal_cut(k[1])
+                            continue
                         cells = [scrub(x, strict) for x in r]
                         clean.append([x for x, _ in cells])
                         nonlocal_cut(sum(k for _, k in cells))
@@ -505,7 +557,10 @@ def parse_html(html, url, css="", css_partial=False):
         flush(buf)
     for n in tree.css('script[type="application/json"]'):  # chart data shipped beside a canvas
         if tree.css_first("canvas") and len(n.text()) < 20000 and not is_order(n.text(), strict):
-            blocks.append(("chart", squash(n.attributes.get("id") or "Chart data"), n.text().strip()))
+            blocks.append(("chart", squash(n.attributes.get("id") or "Chart data"), chart_json(n.text())))
+    # not part of the text we return, but the reader should know the page tried
+    cut += sum(scrub(squash(n.attributes.get(k) or ""))[1] > 0 for k in ("alt", "title", "aria-label") for n in tree.css(f"body [{k}]"))
+    cut += sum(is_order(squash(m[1])) for m in re.finditer(r"<!--(.{8,2000}?)-->", html, re.S))
     if cut:
         doc.warnings.append({"code": "injection", "detail": f"Removed {cut} passage(s) that tried to give orders to an agent."})
     doc.slices = build(blocks, doc.title)
@@ -535,8 +590,8 @@ def inline_one(c, url):
     if c.tag == "br":
         return "\n"
     if c.tag == "img":
-        alt = squash(c.attributes.get("alt") or "")
-        return f" {alt} " if alt and not is_order(alt) else ""
+        alt = scrub(squash(c.attributes.get("alt") or ""), strict=True)[0]
+        return f" {alt} " if alt else ""
     href, label = c.attributes.get("href") or "", inline(c, None).replace("\n", " ")
     if not label or not href or href.startswith(("#", "javascript:")):
         return label
@@ -674,7 +729,11 @@ def parse_pdf(data, url):
     pdf = pypdfium2.PdfDocument(data)
     doc = Doc(title=(pdf.get_metadata_dict().get("Title") or url.rsplit("/", 1)[-1])[:300])
     blocks, cut = [], 0
+    stop = time.monotonic() + 8
     for i in range(min(len(pdf), 400)):
+        if time.monotonic() > stop:
+            doc.warnings.append({"code": "partial", "detail": f"Read {i} of {len(pdf)} pages."})
+            break
         text = pdf[i].get_textpage().get_text_bounded()
         text = re.sub(r"(?:-|\x02|\ufffe)\r?\n?(?=[a-z])", lambda m: "-" if m[0] == "-" else "", text)
         text, n = scrub(re.sub(r"[ \t]*\r?\n", "\n", ZERO_WIDTH.sub("", text)).strip())
