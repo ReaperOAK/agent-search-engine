@@ -228,6 +228,7 @@ ENOUGH, ONE = 100, 100  # tokens after which a passage must cover something new;
 NEW = 0.5  # how much a passage gains when it covers a part of the question that the others leave open
 SHORT = 200  # a section or table up to this size is not cut
 TITLE = 40  # characters; the agent pays for these too
+CLEAR = 0.2  # the lead of a passage in a cited case over the next one that makes a second needless
 WEAK = 0.3  # a passage that scores under this share of the best one is left out
 
 
@@ -256,6 +257,13 @@ DAY = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \
 POINTER = re.compile(r"^\W{0,20}(?:[a-z]{1,20} ){0,6}(?:balance sheets?|statements? of|notes to|report of)\b.{0,200}\| ?(?:F-)?\d{1,3} ?\|$", re.I)  # "Consolidated Balance Sheets | 66" says where, not what
 
 
+def beyond_title(query, title):
+    """The words of the query outside the phrases it shares with the page's title: those name the page, not a row on it."""
+    said, title = re.findall(r"[a-z0-9]+", query.lower()), f" {' '.join(re.findall(r'[a-z0-9]+', title.lower()))} "
+    shared = {j for i, two in enumerate(zip(said, said[1:])) if f" {' '.join(two)} " in title for j in (i, i + 1)}
+    return {w for i, w in enumerate(said) if i not in shared}
+
+
 def rows_for(query, s, page=""):
     """The rows whose label the query names, with the heading each row sits under, and how well they fit."""
     lines = extract.pieces(s)
@@ -282,6 +290,9 @@ def rows_for(query, s, page=""):
     exact = set().union(*(x[5] for x in sure if x[5]))
     sure = [x for x in sure if x[5] or not x[6] <= exact]  # with "Total current assets" asked and found, "Total assets" is another row
     sure = sorted(sure, key=lambda x: (-x[0], -x[1], x[2]))[:8]
+    rest = beyond_title(query, page)
+    if any(x[6] & rest for x in sure):  # "2010 United States census ... Michigan" does not ask for the row "United States"
+        sure = [x for x in sure if x[6] & rest]
     # a column the query names by its short form (GF, EPS) and a longer table both speak for this one
     short = set(re.findall(r"\b[A-Z]{2,5}\b", query)) & set(re.findall(r"\b[A-Z]{2,5}\b", " ".join(lines[:head]))) - set(re.findall(r"\w+", page))
     named = len({x[4] for x in sure if x[0] == 1 and x[4]}) - 1  # several different rows named in full
@@ -429,6 +440,10 @@ def focus(query, doc, ranked, role=False, brief=False):
         seen = set(content_words(stems(text)))
     if entry and brief and sum(v for w, v in asked.items() if w in seen) > 0.6 * sum(asked.values()):
         first, rest = [], []  # the entry says it all
+    if brief and cited and len(order) > 1 and not units[order[0]][3].startswith(">"):  # a block quotation is not the court's own voice
+        gap, whole = score[order[0]] - score[order[1]], sum(v for w, v in asked.items() if w in has[order[0]]) / (sum(asked.values()) or 1)
+        if gap >= CLEAR or gap >= CLEAR / 2 and whole >= 0.8:
+            first, rest = first[:1], []  # one passage of the opinion stands out: it is the one asked for
     while first or rest:  # next comes what is good and speaks of a part of the question not yet covered
         i = first.pop(0) if first else rest.pop(max(range(len(rest)), key=lambda k: score[rest[k]] + NEW * (not role) * news(rest[k])))
         s, run, head, text = units[i]

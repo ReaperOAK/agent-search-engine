@@ -1507,3 +1507,22 @@ def test_a_tight_table_keeps_words_apart_and_columns_in_place():
     start = time.perf_counter()
     extract.tight("| " + " " * 200_000 + "x |")
     assert time.perf_counter() - start < 1
+
+
+def test_words_of_the_page_title_do_not_name_a_row():
+    doc = extract.parse_html("<title>2010 Harbour census</title><h1>2010 Harbour census</h1><p>" + "Counting took a year. " * 60 + "</p><table><tr><th>Place</th><th>People</th></tr><tr><td>Harbour</td><td>900</td></tr><tr><td>North pier</td><td>30</td></tr><tr><td>South pier</td><td>20</td></tr></table>", "https://census.test/")
+    table = next(s for s in doc.slices if s.kind == "table")
+    lines = extract.pieces(table)
+    named = lambda q: [lines[i].split("|")[1].strip() for i in finder.rows_for(q, table, doc.title)[0]]
+    assert named("2010 Harbour census people North pier") == ["North pier"]
+    assert named("2010 Harbour census people of Harbour") == ["Harbour"]
+
+
+def test_one_passage_that_stands_out_is_enough_for_a_cited_case(monkeypatch):
+    page = "<title>Doe v. Roe</title><h1>Opinion</h1>" + "".join(f"<h2>Part {i}</h2><p>{'The parties argued about lamps and ladders for a long day. ' * 12}</p>" for i in range(6))
+    page += "<h2>Part 7</h2><p>A ladder left on a public stair is a danger that its owner must remove at once.</p><h2>Part 8</h2><p>The owner of the ladder said that the stair was private and closed.</p>"
+    doc, query = extract.parse_html(page, "https://law.test/"), "Doe v. Roe, 12 U.S. 34 (1901) ladder public stair danger owner"
+    piece = lambda second: (monkeypatch.setattr(finder, "rerank", lambda q, texts: [1.0 if "public stair" in t else second if "private" in t else 0.0 for t in texts]),
+                            extract.open_focus(doc, finder.focus(query, doc, finder.rank_slices(query, doc.slices, 6), brief=True)["slice_id"]))[1]
+    assert "must remove" in piece(0.5) and "private" not in piece(0.5)
+    assert "must remove" in piece(1.2) and "private" in piece(1.2)
