@@ -371,7 +371,7 @@ def chart_text(svg):
 
 def chart_json(text):
     """Chart data keeps names and numbers in separate lists. Put each number next to its name, and leave data we do not understand as it is.
-    Also returns every string in the data as one plain text, for the check on what the page tries to say."""
+    Also returns every string in the data in page order, for the check on what the page tries to say."""
     plain = lambda x: isinstance(x, (str, int, float)) and not isinstance(x, bool)
     lists, notes, said = [], [], []
 
@@ -379,9 +379,9 @@ def chart_json(text):
         if isinstance(x, str):
             said.append(x)
         if isinstance(x, dict):
-            said.extend(x)
             name = next((str(x[k]) for k in ("label", "name", "title") if plain(x.get(k))), None)
             for k, v in x.items():
+                said.append(k)
                 walk(v, name if name and isinstance(v, list) else k, depth + 1)
         elif isinstance(x, list) and x and all(map(plain, x)):
             lists.append((key, x))
@@ -392,11 +392,18 @@ def chart_json(text):
         elif plain(x):
             notes.append(f"{key}: {x}")
 
+    def tidy(x):
+        """What we return must read the same as what we check, so no line breaks or control letters stay inside a string."""
+        if isinstance(x, dict):
+            return {tidy(k): tidy(v) for k, v in x.items()}
+        return [tidy(v) for v in x] if isinstance(x, list) else "".join(filter(str.isprintable, squash(x))) if isinstance(x, str) else x
+
     try:
-        walk(json.loads(text), "data")
-        text, said = ZERO_WIDTH.sub("", json.dumps(json.loads(text), ensure_ascii=False)), squash(" ".join(said))
+        data = tidy(json.loads(text))
+        walk(data, "data")
+        text = json.dumps(data, ensure_ascii=False)
     except (ValueError, RecursionError):  # not data, so there is nothing to show and nothing we could check
-        return "", ""
+        return "", []
     names = next((x for _, x in lists if all(isinstance(v, str) for v in x)), None)
     if not names or len(lists) < 2 or any(len(x) != len(names) for _, x in lists):
         return text, said
@@ -562,7 +569,7 @@ def parse_html(html, url, css="", css_partial=False):
     for n in tree.css('script[type="application/json"]'):  # chart data shipped beside a canvas
         if tree.css_first("canvas") and len(n.text()) < 20000:
             data, said = chart_json(n.text())
-            if is_order(data, strict) or is_order(said, strict):  # quote marks in data are not reported speech, so nothing is spared
+            if any(is_order(s, True) for s in (data, " ".join(said), *said)):  # no visitor sees this text, so softer orders count too  # quote marks in data are not reported speech, so nothing is spared
                 nonlocal_cut(1)
             elif data:
                 blocks.append(("chart", scrub(squash(n.attributes.get("id") or ""), strict)[0] or "Chart data", data))
