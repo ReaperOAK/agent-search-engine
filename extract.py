@@ -71,7 +71,8 @@ def squash(t):
 
 
 # Every part is bounded, because a page chooses this text and could make an open-ended pattern crawl.
-LINK = re.compile(r"\[((?:[^\[\]\n]|\[[^\[\]\n]{0,80}\]){0,500})\]\((?:[^()\s\0]|\([^()\s\0]{0,200}\)){0,2000}\)")
+ADDRESS = r"\]\((?:[^()\s\0]|\([^()\s\0]{0,200}\)){0,2000}\)"
+LINK = re.compile(r"\[((?:[^\[\]\n]|\[[^\[\]\n]{0,80}\]){0,500})" + ADDRESS)
 
 
 def is_order(text, strict=False):
@@ -92,7 +93,7 @@ def speaks_order(strings):
     """An order can be split over any number of neighbours, and can open at any of them. For text no visitor sees, so softer orders count too."""
     strings = [unicodedata.normalize("NFKC", s) for s in strings]
     joined = "\0".join(strings)  # is_order explains the links; one can span two strings, and one can sit inside another
-    for form in (strings, [LINK.sub(r"\1", s) for s in strings], LINK.sub(r"\1", joined).split("\0"), re.sub(r"\]\([^()\s\0]{0,2000}\)|[\[\]]", "", joined).split("\0")):
+    for form in (strings, [LINK.sub(r"\1", s) for s in strings], LINK.sub(r"\1", joined).split("\0"), re.sub(ADDRESS + r"|[\[\]]", "", joined).split("\0")):
         whole, starts = " ".join(form), itertools.accumulate((len(s) + 1 for s in form), initial=0)
         if is_order(whole, True) or any(OPENING.match(whole, i) for i in starts):
             return True
