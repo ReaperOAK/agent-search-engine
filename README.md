@@ -49,3 +49,12 @@ Do not run `MODE=practice` or `MODE=final` yourself. See [docs/RUNS.md](docs/RUN
 | `tests/` | Local eval, named after the grader's failure reasons |
 
 What we are building: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plan: [docs/PRD.md](docs/PRD.md). Work split: [docs/TEAM.md](docs/TEAM.md).
+
+## Search coverage
+
+- Primary sources: SEC filings, Caselaw Access Project opinions, and ACL proceedings.
+- Opinion slices combine the quoted claim and the full question, with a small preference for court holdings and a penalty for party or prior-court summaries.
+- Tables preserve headers and units and normalize balance-sheet titles that appear only as image filenames.
+- Multi-part questions decompose recognizable river, namesake, founding and dedication forms and combine concurrent Wikipedia and normal-web results.
+- Date-sensitive rules extract asked dates and effective, suspension and future amendment periods before ranking.
+- Known limitation: coverage and live result quality depend on the direct source and the public web; no practice or final benchmark score is claimed without an official run.
