@@ -171,6 +171,7 @@ def rank_slices(query, slices, keep=200, deep=12):
 
 # ---------- the best few lines of a page ----------
 # what a question asks for, and how a sentence that answers it reads
+NUMBER = r"(?<![\d.,])\d[\d.,]{0,20}"  # starts only where a number starts, and ends soon: pages can hold very long runs of digits
 ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bbirth|\bborn\b", r"\bborn\b[^.]{0,60}\b1\d{3}\b|\([^()]{0,160}\b1\d{3} ?[-\u2013] ?[^()]{0,24}\b[12]\d{3}\)|\bbirth\b[^.]{0,40}\b1\d{3}\b"),
     (r"\bnamesake|\bnamed? (?:for|after|is|to)\b|\borigin of name", r"\bnamed\b[^.]{0,30}\b(?:for|after|in honou?r)\b|\bhono(?:u)?rs?\b"),
@@ -182,8 +183,8 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bdesign|\barchitect", r"\bdesigned by\b|\barchitect\b"),
     (r"\bpric(?:e|es|ing)\b|\bcost|\bcharge", r"[$\u20ac\u00a3\u20b9]\d"),
     (r"\bfree\b|\ballowance\b", r"\bfree\b[^.|]{0,60}\brequests\b|\brequests\b[^.|]{0,60}\bfree\b|\bincluded? (?:per|each|a) month\b"),
-    (r"\bfraction\b|\bpercent", r"\b\d[\d.]* ?(?:%|percent)"),
-    (r"\bmemory\b", r"\bmemory\b[^.\n]{0,80}\b\d[\d,.]* ?[KMGT]i?B\b|\b\d[\d,.]* ?[KMGT]i?B\b[^.\n]{0,40}\bmemory\b"),
+    (r"\bfraction\b|\bpercent", rf"{NUMBER} ?(?:%|percent)"),
+    (r"\bmemory\b", rf"\bmemory\b[^.\n]{{0,80}}{NUMBER} ?[KMGT]i?B\b|{NUMBER} ?[KMGT]i?B\b[^.\n]{{0,40}}\bmemory\b"),
     (r"\bcpu\b", r"\bcpu\b[^.\n]{0,80}\b\d+ ?(?:ms|milliseconds|seconds|min(?:utes)?)\b"),
     (r"\bencrypt", r"\bencrypt\w*\b[^.]{0,160}\bkeys?\b"),
     (r"\bexcept(?:ion)?s?\b|\bforbid|\bprohibit|\bmust not\b", r"\bmust not\b|\b(?:is|are) not (?:allowed|permitted)\b|\bunless\b"),
@@ -191,7 +192,7 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bpatch(?:es|ing)?\b|\bvulnerabilit", r"\bpatch\w*\b[^.]{0,120}\b\d+ (?:hours?|days?)\b"),
     (r"\bisolat", r"\bisolat\w+[^.]{0,120}\b(?:process|memory|tenants?|customers?|other|each|separate)\b"),
     (r"\bholdings?\b|\bheld\b", r"\b(?:we|court) (?:now |therefore |also )?(?:hold|conclude|held|concluded|reaffirm)\b"),
-    (r"\baccepted\b|\bacceptance\b", r"\baccept\w+\b[^.]{0,120}\b\d[\d,]{2,}\b|\b\d[\d,]{2,}\b[^.]{0,120}\baccept\w+"),
+    (r"\baccepted\b|\bacceptance\b", r"\baccept\w+\b[^.]{0,120}(?<![\d,])\d[\d,]{2,20}\b|(?<![\d,])\d[\d,]{2,20}\b[^.]{0,120}\baccept\w+"),
 ]]
 BACK = re.compile(r"^(?:.* > )?(?:references?|notes?|citations?|sources?|bibliography|external links|further reading|see also|footnotes?|head matter|navigation|web resources|related\b.*)(?::|$)", re.I)
 WINDOW, FOCUS = 80, 420  # tokens
@@ -271,7 +272,7 @@ def likely(query, doc, units):
     peak = max(lex) or 1
     asks = [a for q, a in ASKS if q.search(query)]
     lead = [s.id for s in doc.slices if s.kind == "section" and extract.tokens(s.content) > 60 and not BACK.search(s.title)][:3]
-    return [0.5 * x / peak + 0.5 * sum(bool(a.search(t)) for a in asks) - 0.5 * bool(BACK.search(s.title)) + 0.1 * (s.id in lead) for x, (s, _, _, t) in zip(lex, units)]
+    return [0.5 * x / peak + 0.5 * sum(bool(a.search(t[:4000])) for a in asks) - 0.5 * bool(BACK.search(s.title)) + 0.1 * (s.id in lead) for x, (s, _, _, t) in zip(lex, units)]
 
 
 def table_fit(query, doc):
@@ -319,7 +320,7 @@ def focus(query, doc, ranked, role=False):
     sem = rerank(short, [texts[i] for i in top])
     score = {i: r + base[i] for i, r in zip(top, sem)}
     order = sorted(top, key=lambda i: -score[i])
-    must = [next((i for i in order if a.search(units[i][3])), None) for a in asks]  # one passage for each thing asked
+    must = [next((i for i in order if a.search(units[i][3][:4000])), None) for a in asks]  # one passage for each thing asked
     must = {i for i in must if i is not None}
     good = max(score.values()) * WEAK
     order = [*sorted(must, key=lambda i: -score[i]), *(i for i in order if i not in must and score[i] >= good)]
@@ -519,6 +520,7 @@ def owns(host, query):
     return len(label) > 1 and label in names - STOP  # a name, not a plain word such as "history"
 
 
+HOSTING = re.compile(r"(?:^|\.)(?:google|archive|youtube|youtu|reddit|flickr|angelfire|geocities|squarespace|webflow|godaddysites|linktr|patreon|kickstarter|gofundme)\.(?:com|org|be|io|ee)$")
 WEBSITE = re.compile(r'<th[^>]{0,200}>(?:<[^>]{0,200}>)?Website.{0,400}?href="(https?://[^"]+)"', re.S)
 
 
@@ -527,8 +529,11 @@ async def official(fetcher, query, days):
     async def one(name):
         page = await fetcher.get(f"https://{WIKI}/wiki/{quote(name.replace(' ', '_'))}", render=False)
         site = WEBSITE.search(page.text) if page.status == 200 else None
-        host = re.sub(r"^www\.", "", urlsplit(site[1]).hostname or "") if site else ""
-        return [r | {"own": name} for r in await tavily(fetcher.client, query, days, 3, (host,), "basic")] if host else []
+        host = re.sub(r"^www\.", "", (urlsplit(site[1]).hostname or "").lower()) if site else ""
+        if not host or SHARED_HOSTS.search(host) or JUNK_HOSTS.search(host) or HOSTING.search(host) or sources.OPEN_TO_ALL.search(site[1]):
+            return []  # anyone can have a page there
+        return [r | {"own": name} for r in await tavily(fetcher.client, query, days, 3, (host,), "basic")
+                if ("." + (urlsplit(r["url"]).hostname or "").lower()).endswith("." + host) and not sources.OPEN_TO_ALL.search(r["url"])]
     got = await asyncio.gather(*(one(n) for n in titles_in(query)), return_exceptions=True)
     return next((g for g in got if isinstance(g, list) and g), [])
 
@@ -657,8 +662,8 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
                 if {w.lower() for w in re.findall(r"\b[A-Z][\w-]+", query)} & set(urlsplit(r["url"]).path.lower().split("/")[1:3]):
                     s += 0.6  # /lambda/pricing is about Lambda, /systems-manager/pricing is not
         elif r.get("own"):
-            s, trust = s + 0.4, trust + 0.3
-            why.append(f"official site of {r['own']}"[:80])
+            s, trust = s + 0.4, trust + 0.15  # anyone can edit an encyclopedia: a hint, like a name in the address
+            why.append(f"website listed on the Wikipedia page of {r['own']}"[:90])
         elif owns(host, query):
             s, trust = s + 0.4, trust + 0.15
             why.append("address matches a name in the query")

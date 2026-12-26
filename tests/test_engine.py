@@ -537,6 +537,26 @@ def test_the_official_site_comes_from_the_encyclopedia_page(monkeypatch):
     assert asked == [("towerroad.test",)] and asyncio.run(finder.official(pages, "Quiet Lane opening year", None)) == []
 
 
+@pytest.mark.parametrize("link", ["https://sites.google.com/view/tower", "https://tower.github.io/", "https://www.facebook.com/tower", "https://web.archive.org/web/2020/https://tower.test", "https://town.test/~someone/tower"])
+def test_a_page_on_a_shared_host_is_not_an_official_site(monkeypatch, link):
+    async def search(client, query, *a, **kw):
+        raise AssertionError("searched a shared host")
+    monkeypatch.setattr(finder, "tavily", search)
+    pages = Saved({"https://en.wikipedia.org/wiki/Tower_Road": f'<th>Website</th><td><a href="{link}">site</a></td>'})
+    pages.client = None
+    assert asyncio.run(finder.official(pages, "Tower Road opening year", None)) == []
+
+
+def test_answer_patterns_stay_fast_on_hostile_text():
+    for text in ("1" * 60000, "1," * 30000, "1.1 " * 15000, "memory " * 9000, "accepted 1,1" * 5000):
+        start = time.perf_counter()
+        for _, answer in finder.ASKS:
+            answer.search(text)
+        assert time.perf_counter() - start < 1, text[:12]
+    asks = [a for q, a in finder.ASKS if q.search("memory percent accepted")]
+    assert asks[0].search("a setting of 10%") and asks[1].search("memory: 128 MB to 10,240 MB") and asks[2].search("accepted 1,250 papers")
+
+
 def test_official_homes_are_matched_by_name_and_not_by_a_plain_word():
     assert sources.homes("Kubernetes pod limits") == ["kubernetes.io"] and sources.homes("how to react to a recall") == []
     assert sources.at_home("https://kubernetes.io/docs/pods", "Kubernetes pod limits")
