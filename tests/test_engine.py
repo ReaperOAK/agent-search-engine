@@ -579,6 +579,43 @@ def test_wrong_source_a_product_with_one_official_page_per_series():
     assert ask("the Laravel release before the newest as of March 1 2025") == [link(11), link(12)]
 
 
+def test_wrong_source_java_is_known_by_its_plain_name():
+    row = lambda v, day, lts=False: {"name": v, "releaseDate": day, "isLts": lts, "ltsFrom": None}
+    tag = "https://github.com/openjdk/jdk/releases/tag/jdk-{}-ga".format
+    series = [row("25", "2025-09-16", True), row("22", "2024-03-19"), row("21", "2023-09-19", True), row("17", "2021-09-14", True), row("11", "2018-09-25", True)]
+    ask = ask_releases("Oracle JDK", "oracle-jdk", series, map(tag, (25, 22, 21, 17, 11)), ["oracle-java"])
+    assert ask("newest Java LTS release as of June 1 2024") == [tag(21), tag(17)]
+    assert ask("newest Java feature release as of June 1 2024") == [tag(22), tag(21)]
+    assert ask("newest Java LTS release as of June 1 2023") == [tag(17), tag(11)]
+    assert ask("the Java LTS release before the newest as of October 1 2025") == [tag(21), tag(25)]
+    assert ask("OpenJDK 17 initial release") == ask("JDK 17 general availability release") == [tag(17)]
+    assert ask("newest JavaScript release") == [] and ask("Oracle JDK 21 release notes") == []  # Oracle's own build is another product
+
+
+def test_wrong_source_a_project_that_began_to_write_v_in_its_tags():
+    tag = "https://github.com/angular/angular/releases/tag/{}".format
+    row = lambda v, day, last: {"name": v, "releaseDate": day, "isLts": False, "ltsFrom": None, "latest": {"name": last.strip("v"), "link": tag(last)}}
+    series = [row("21", "2025-11-19", "v21.2.28"), row("20", "2025-05-28", "v20.3.36"), row("19", "2024-11-19", "v19.2.25"), row("18", "2024-05-22", "18.2.14")]
+    ask = ask_releases("Angular", "angular", series, map(tag, ("v21.0.0", "20.0.0", "19.0.0", "18.0.0")))
+    assert ask("Angular 19 initial release announcement") == [tag("19.0.0")]
+    assert ask("newest Angular major release as of July 1 2025") == [tag("20.0.0"), tag("19.0.0")]
+    assert ask("newest Angular major release as of January 1 2025") == [tag("19.0.0"), tag("18.0.0")]
+    assert ask("newest Angular major release as of December 1 2025") == [tag("v21.0.0"), tag("20.0.0")]
+
+
+def test_wrong_source_typescript_series_come_from_its_published_versions():
+    blog = "https://devblogs.microsoft.com/typescript/announcing-typescript-{}/".format
+    times = {"created": "2012-10-01T15:35:39Z", "modified": "2025-08-01T00:00:00Z", "4.9.5": "2023-01-30T20:00:00Z", "4.9.3": "2022-11-15T17:00:00Z", "5.6.2": "2024-09-09T17:00:00Z", "5.7.2": "2024-11-22T17:00:00Z",
+             "5.7.3": "2025-01-08T17:00:00Z", "5.8.0-beta": "2025-01-29T17:00:00Z", "5.8.1-rc": "2025-02-13T17:00:00Z", "5.8.2": "2025-02-28T17:00:00Z", "5.6.3": "2025-02-28T18:00:00Z"}
+    saved = Saved({sources.EOL: json.dumps({"result": []}), "https://registry.npmjs.org/typescript": json.dumps({"time": times})} | dict.fromkeys(map(blog, ("5-8", "5-7", "5-6", "4-9")), "<title>Notes</title>"))
+    found = lambda q: asyncio.run(sources.releases(saved, q))
+    ask = lambda q: [r["url"] for r in found(q)]
+    assert ask("previous to newest TypeScript 5.x release as of March 1 2025") == [blog("5-7"), blog("5-8")]
+    assert ask("newest TypeScript release as of February 20 2025") == [blog("5-7"), blog("5-6")]  # a beta is not a release
+    assert ask("newest TypeScript 4.x release as of March 1 2025") == ask("TypeScript 4.9 release announcement") == [blog("4-9")]
+    assert found("TypeScript 5.6 release announcement")[0]["date"] == "2024-09-09"  # the first release of the series, not a later fix
+
+
 def test_a_laureate_is_found_by_birthplace_and_an_organization_is_not_born(monkeypatch):
     def one(name, city, year, gender=None):
         who = {"fullName": {"en": name}, "gender": gender, "birth": {"place": {"city": {"en": city}}}} if gender else {"orgName": {"en": name}, "founded": {"place": {"city": {"en": city}}}}
