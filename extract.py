@@ -427,6 +427,49 @@ FURNITURE = re.compile(r"^table of contents$|^see (?:accompanying )?notes to|^th
 UNITS = re.compile(r"\b(?:in|dollars in|amounts in) (?:thousands|millions|billions)\b|\bexcept (?:per[- ]share|share)|\bper (?:month|seat|user|minute)\b", re.I)
 
 
+PAGE_END = re.compile(r"^.{0,120}\[Page \d{1,4}\]\s*$", re.M)
+RUNNING = re.compile(r"^(\S.{0,60}?) {3,}(\S.{0,80}?) {3,}\S.{0,20}\b\d{4}\s*$", re.M)  # the header of each page: "RFC 5321      SMTP      October 2008"
+SECTION = re.compile(r"(?:(\d{1,2}(?:\.\d{1,3}){0,6})\.?|Appendix [A-Z]\.?) +\S.{0,90}")
+
+
+def paged(text):
+    """Blocks of a plain text cut into printed pages, such as an older internet standard. Page footers and headers go, and a paragraph goes on over the page. Empty if the text has no pages."""
+    if len(PAGE_END.findall(text)) < 3:
+        return []
+    paras, cur, turned = [], [], False  # turned: a page ended since the last paragraph began
+    for line in [*text.replace("\f", "\n").split("\n"), ""]:
+        if PAGE_END.match(line):
+            turned = "header"
+        elif line.strip() and turned == "header" and RUNNING.match(line):
+            turned = True
+        elif line.strip():
+            cur.append(line.rstrip())
+        elif cur:
+            if turned and paras and not re.search(r"[.:;?!]$", paras[-1][-1]) and not SECTION.fullmatch(cur[0]) and not SECTION.fullmatch(paras[-1][-1]):
+                paras[-1] += cur
+            else:
+                paras.append(cur)
+            cur, turned = [], False
+    blocks, path = [], []
+    for p in paras:
+        name = " > ".join(t for _, t in path[-2:])
+        p = [x for x in p if not re.search(r"(?:\. ?){3,}\s*\d{1,4}$", x)]  # the list of contents
+        if not p:
+            continue
+        if len(p) == 1 and (m := SECTION.fullmatch(p[0])):
+            level, head = (m[1] or "").count("."), squash(p[0])
+            while path and path[-1][0] >= level:
+                path.pop()
+            path.append((level, head))
+            blocks.append(("head", " > ".join(t for _, t in path[-2:]), head))
+        elif any(re.search(r"\S {3,}\S|\+-|-\+", x) for x in p):  # a drawing or a table: its spaces matter
+            edge = min(len(x) - len(x.lstrip()) for x in p)
+            blocks.append(("text", name, "```\n" + "\n".join(x[edge:] for x in p) + "\n```"))
+        else:
+            blocks.append(("text", name, squash("".join(x.strip() + " " * (not re.search(r"\w-$", x)) for x in p))))
+    return blocks
+
+
 def parse_html(html, url, css="", css_partial=False):
     tree = HTML(html)
     doc = Doc()
@@ -575,7 +618,16 @@ def parse_html(html, url, css="", css_partial=False):
         nonlocal cut
         cut += k
 
-    if tree.body:
+    printed = "\n".join(n.text() for n in tree.css("pre"))
+    pages = paged(printed)
+    if pages and doc.title == url and (m := RUNNING.search(printed)) and not is_order(m[0], strict):
+        doc.title = f"{m[1]}: {m[2]}"
+    for kind, name, text in pages:
+        text, k = (text, 0) if text.startswith("```") else scrub(text, strict)
+        nonlocal_cut(k)
+        if text:
+            blocks.append((kind, name, text))
+    if tree.body and not pages:
         buf = []
         walk(tree.body, buf)
         flush(buf)

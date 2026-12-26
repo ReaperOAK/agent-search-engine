@@ -211,16 +211,20 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bmanaged keys?\b", r"\b(?:can|may|prefer|optional\w{0,2}|instead)\b[^.]{0,80}\bcustomer[- ]managed\b|\bcustomer[- ]managed\b[^.]{0,80}\b(?:instead|optional\w{0,2}|if you)\b"),
     (r"\bencrypt", r"\bencrypt\w*\b[^.]{0,160}\bkeys?\b"),
     (r"\bexcept(?:ion)?s?\b|\bforbid|\bprohibit|\bmust not\b", r"\bmust not\b|\b(?:is|are) not (?:allowed|permitted)\b|\bunless\b"),
-    (r"\bruntime version", r"\b[A-Z]\w+-Version:?\s+\d+\.\d+"),  # the header of a proposal
+    (r"\bversion\b", r"\b[A-Z]\w+-Version:?\s+\d+\.\d+"),  # the header of a proposal
     (r"\bversions?\b", r"\b(?:since|starting with|starting from|as of|from|in)\b[^.\n]{0,30}\b\d+\.\d+\b"),
     (r"\bpatch(?:es|ing)?\b|\bvulnerabilit", r"\bpatch\w*\b[^.]{0,120}\b\d+ (?:hours?|days?)\b"),
     (r"\bisolat", r"\bisolat\w+[^.]{0,120}\b(?:process|memory|tenants?|customers?|other|each|separate)\b"),
     (r"\bisolat|\bboundar", r"\b(?:boundar\w{1,4}|sandbox\w{0,5}|isolat\w{1,4})\b[^.]{0,80}\b(?:virtual machines?|hypervisor|micro-?vms?|isolates?|processes)\b"),
     (r"\bholdings?\b|\bheld\b", r"\b(?:we|court) (?:now |therefore |also )?(?:hold|conclude|held|concluded|reaffirm)\b"),
+    (r"\bopinion\b", r"\bwe (?:now |therefore |also )?(?:hold|conclude|think|believe)\b|\brequires? us to\b|\bseems? to us\b"),  # the court's own reasoning, not a party's or an older case's
     (r"\baccepted\b|\bacceptance\b", r"\baccept\w+\b[^.]{0,120}(?<![\d,])\d[\d,]{2,20}\b|(?<![\d,])\d[\d,]{2,20}\b[^.]{0,120}\baccept\w+"),
 ]]
 BACK = re.compile(r"^(?:.* > )?(?:references?|notes?|citations?|sources?|bibliography|external links|further reading|see also|footnotes?|head matter|navigation|web resources|related\b.*)(?::|$)", re.I)
 WINDOW, FOCUS = 80, 420  # tokens
+SENTENCE, BRIEF = 40, 160  # the same, on a page that is the one source
+SHORT = 80
+TITLE = 60  # characters; the agent pays for these too
 WEAK = 0.3  # a passage that scores under this share of the best one is left out
 
 
@@ -240,6 +244,8 @@ def narrow(query, title):
     """The query without the words that name the page itself: on that page they are everywhere."""
     own, query = set(content_words(title)), CITATION.sub(" ", query)
     kept = [w for w in re.findall(r"\S+", ASK.sub("", query)) if not own.issuperset(content_words(w) or ["\0"])]
+    while kept and not content_words(kept[0]):  # "of" or "v." left over from a name
+        kept.pop(0)
     return " ".join(kept) if len(content_words(" ".join(kept))) >= 2 else query
 
 
@@ -278,20 +284,20 @@ def rows_for(query, s, page=""):
     return sorted({i for x in sure for i in (x[2], x[3]) if i is not None}), worth
 
 
-def windows(doc):
+def windows(doc, size=WINDOW):
     """A page's text as runs of one to a few sentences: (slice, piece numbers, heading, text)."""
     out = []
     for s in doc.slices:
         if s.kind == "chart":
             continue
-        run, size, ps = [], 0, extract.pieces(s)
+        run, held, ps = [], 0, extract.pieces(s)
         head = extract.table_head(ps) if s.kind == "table" else 0
         for i, p in enumerate(ps[head:], head):
             n = extract.tokens(extract.LINK.sub(r"\1", p))
-            if run and size + n > WINDOW:
+            if run and held + n > size:
                 out.append((s, run))
-                run, size = [], 0
-            run, size = run + [i], size + n
+                run, held = [], 0
+            run, held = run + [i], held + n
         if run:
             out.append((s, run))
     known = set(content_words(doc.title))
@@ -312,8 +318,13 @@ def likely(query, doc, units):
 
 
 def table_fit(query, doc):
-    """How well the best table row on the page fits the query."""
-    return max((rows_for(query, s, doc.title)[1] for s in doc.slices if s.kind == "table" and not BACK.search(s.title)), default=0)
+    """How well the best table on the page fits the query: a row it names, and a title made of its words."""
+    want, best = set(content_words(query)), 0
+    for s in doc.slices:
+        if s.kind == "table" and not BACK.search(s.title) and (worth := rows_for(query, s, doc.title)[1]):
+            title = set(content_words(s.title))
+            best = max(best, min(2, worth) + (1.5 * (len(title & want) / len(title)) ** 2 if len(title) > 1 else 0))
+    return best
 
 
 def digest(query, doc):
@@ -328,8 +339,8 @@ def best_windows(query, doc, n=4):
     return "\n".join((units[i][2] + units[i][3])[:500] for i in sorted(range(len(units)), key=lambda i: -base[i])[:n])
 
 
-def focus(query, doc, ranked, role=False):
-    """The few lines of the page that bear most on the query, word for word, as one slice. None when the page is short already."""
+def focus(query, doc, ranked, role=False, brief=False):
+    """The few lines of the page that bear most on the query, word for word, as one slice. None when the page is short already. Brief: this page is the one source, so a few exact sentences do."""
     if not doc.slices:
         return None
     if extract.is_short(doc):  # one slice holds it all, except stray words such as a site name on its own
@@ -345,8 +356,8 @@ def focus(query, doc, ranked, role=False):
         worth, s, rows = max(fits, key=lambda x: x[0])
         if rows and (ranked[0].kind == "table" or worth > 1.9):
             ref = extract.focus_id([(s.id, rows)])
-            return {"slice_id": ref, "kind": "table", "title": f"Matching rows: {s.title}"[:90], "tokens": extract.tokens(extract.open_focus(doc, ref))}
-    units = windows(doc)
+            return {"slice_id": ref, "kind": "table", "title": f"Matching rows: {s.title}"[:TITLE], "tokens": extract.tokens(extract.open_focus(doc, ref))}
+    units = windows(doc, SENTENCE if brief else WINDOW)
     if not units:
         return None
     short, texts = narrow(query, doc.title), [h + t for *_, h, t in units]
@@ -362,20 +373,24 @@ def focus(query, doc, ranked, role=False):
             must[q.pattern] = next((i for i in order if a.search(units[i][3][:4000])), None)
     must = {i for i in must.values() if i is not None}
     good = max(score.values()) * WEAK
-    order = [*sorted(must, key=lambda i: -score[i]), *(i for i in order if i not in must and score[i] >= good)]
-    picks, used = {}, 0
+    must.discard(order[0])
+    order = [order[0], *sorted(must, key=lambda i: -score[i]), *(i for i in order[1:] if i not in must and score[i] >= good)]
+    picks, used, told = {}, 0, []
     for i in order:
         s, run, *_ = units[i]
-        n = extract.tokens(texts[i])
-        if used and used + n > FOCUS:
+        n, words = extract.tokens(texts[i]), set(content_words(units[i][3]))
+        if any(len(words & t) > 0.6 * len(words) for t in told):  # a summary and the text it sums up say the same thing
+            continue
+        if used and used + n > (BRIEF if brief else FOCUS):
             break
         picks.setdefault(s.id, []).extend(run)
         used += n
+        told.append(words)
     for s in doc.slices:  # half of a short fact box misleads: take all of it
-        if s.id in picks and s.kind in ("section", "table") and extract.tokens(s.content) <= 200:
+        if s.id in picks and s.kind != "chart" and extract.tokens(s.content) <= (200 if s.kind == "table" or not brief else SHORT):
             picks[s.id] = range(len(extract.pieces(s)))
     ref = extract.focus_id(list(picks.items()))
-    return {"slice_id": ref, "kind": "section", "title": f"Best passages: {units[order[0]][0].title}"[:90], "tokens": extract.tokens(extract.open_focus(doc, ref))}
+    return {"slice_id": ref, "kind": "section", "title": f"Best passages: {units[order[0]][0].title.split(': ')[0].split(' > ')[-1]}"[:TITLE], "tokens": extract.tokens(extract.open_focus(doc, ref))}
 
 
 # ---------- web search ----------
@@ -747,6 +762,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     grams = [shingles(r.get("body", "")) for r in found]
     asks = [a for q, a in ASKS if q.search(full) and q.pattern != TIME_LIMIT]
     newest = max((r["date"] for r in found if r["date"]), default=None)
+    tabular = not role and not site and TABULAR.search(query)
     for i, r in enumerate(found):
         body, host = r.get("body", ""), urlsplit(r["url"]).hostname or ""
         s, why, trust = rel[i] + 0.3 * r.get("base", 0), [], 0.5
@@ -774,6 +790,9 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         elif host == WIKI:
             s, trust = s + 0.2, trust + 0.25
             why.append("reference work")
+        r["named"] = bool(versions & set(re.findall(r"\d+(?:\.\d+)*", f"{r['title']} {unquote(urlsplit(r['url']).path)}")))
+        if tabular:  # the table of the year asked about, with all the rows asked for, before a list of the first ten
+            s += 0.5 * min(3, r.get("fit", 0)) + 0.3 * r["named"]
         if r.get("exact") and not LIFE.search(query):
             s += 0.35
         elif r.get("titled") and r["titled"] in alive:
@@ -828,4 +847,9 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         found = found[:max(2, sum(bool(r.get("primary")) for r in found))]
     if found[0]["first_hand"]:  # lists that copy each other would outvote the one page that measured
         found = [r for r in found if not r.get("copied")]
-    return [{k: r[k] for k in ("url", "title", "date", "trust", "why")} | {"title": extract.scrub(r["title"])[0][:90] or r["url"]} for r in found[:RESULTS - (not role and not site and bool(TABULAR.search(query)) and found[0].get("fit", 0) > 1.2)]]
+    few = RESULTS
+    top = found[0]
+    if tabular and top.get("fit", 0) > 1.2:  # its rows match
+        sure = top["fit"] > 2.2 or sum(r["named"] for r in found[:RESULTS]) == 1
+        few = 1 if sure and (top["named"] or not versions) else 2  # one page settles it: the right table, for the year or version asked about
+    return [{k: r[k] for k in ("url", "title", "date", "trust", "why")} | {"title": extract.scrub(r["title"])[0][:90] or r["url"]} for r in found[:few]]

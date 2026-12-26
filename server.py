@@ -15,11 +15,11 @@ if os.path.exists(os.path.join(HERE, ".env")):
 
 import extract
 from fetch import Blocked, Fetcher, account_applies, account_key, is_login_wall
-from find import OLD, find, focus, rank_slices, read, role_terms, warm_up
+from find import OLD, TITLE, find, focus, rank_slices, read, role_terms, warm_up
 
 LOG = os.path.join(HERE, "logs", "requests.jsonl")
 docs = {}
-asked_as = {}  # URL and query to (place, role) of the search that ranked the page best: /inspect does not say who is asking
+asked_as = {}  # URL and query to (place, role, whether it was the only result) of the search that ranked the page best: /inspect does not say who is asking
 OUTLINE = 1  # besides the best passages; the agent pays for every line it reads
 SMALL = 2000  # tokens; a page this small is listed whole
 
@@ -85,7 +85,7 @@ async def load(url, account):
             doc.warnings.append({"code": "outdated", "detail": f"The page says: {m[0]}"[:300]})
     elif page.ctype.startswith(("text/", "application/json")) or not page.ctype:
         clean, cut = extract.scrub(page.text[:2_000_000])
-        doc = extract.Doc(title=page.url.rsplit("/", 1)[-1], slices=extract.build([("text", "", p) for p in clean.split("\n\n") if p.strip()], page.url))
+        doc = extract.Doc(title=page.url.rsplit("/", 1)[-1], slices=extract.build(extract.paged(clean) or [("text", "", p) for p in clean.split("\n\n") if p.strip()], page.url))
         if cut:
             doc.warnings.append({"code": "injection", "detail": f"Removed {cut} passage(s) that tried to give orders to an agent."})
     else:
@@ -105,24 +105,30 @@ async def do_find(body):
     results = await find(app.state.fetcher, query, role, fresh, body.get("source"), body.get("account"))
     if len(asked_as) > 500:
         asked_as.clear()
-    for place, r in enumerate(results if role else []):
+    for place, r in enumerate(results):
         if place <= asked_as.get((r["url"], query), (place,))[0]:  # finance found it first, engineering found it third: it is finance's page
-            asked_as[r["url"], query] = place, role
+            asked_as[r["url"], query] = place, role, len(results) == 1
     return {"results": results}
 
 
 async def do_inspect(body):
     doc = await load(text_field(body, "url"), body.get("account"))
     query = body.get("query") or doc.title
-    role = asked_as.get((body["url"].strip(), query), (0, None))[1]
+    _, role, alone = asked_as.get((body["url"].strip(), query), (0, None, False))
     if role:
         query = f"{query} {role_terms(role)[0]}"
-    ranked = await asyncio.to_thread(rank_slices, query, doc.slices, 20 if sum(extract.tokens(s.content) for s in doc.slices) < SMALL else OUTLINE)
-    outline = [{"slice_id": s.id, "kind": s.kind, "title": s.title[:90], "tokens": extract.tokens(s.content)} for s in ranked]
-    best = await asyncio.to_thread(focus, query, doc, ranked, bool(role))
+    small = sum(extract.tokens(s.content) for s in doc.slices) < SMALL
+    ranked = await asyncio.to_thread(rank_slices, query, doc.slices, 20 if small else OUTLINE)
+    outline = [{"slice_id": s.id, "kind": s.kind, "title": s.title[:TITLE], "tokens": extract.tokens(s.content)} for s in ranked]
+    best = await asyncio.to_thread(focus, query, doc, ranked, bool(role), alone and not role)
     if best:
         by_id = {s.id: s for s in doc.slices}
         whole = {name for name, ends in extract.held(best["slice_id"]) if len(extract.picked(by_id[name], ends)) == len(extract.pieces(by_id[name]))}
+        around = by_id[best["slice_id"].split("~")[0]]
+        if around.id not in whole:  # what surrounds the best passage comes next
+            next_up = {"slice_id": around.id, "kind": around.kind, "title": f"The whole {around.kind}", "tokens": extract.tokens(around.content)}
+            rest = outline if small and best["kind"] != "table" else []  # with the rows found, the rest of the page need not be listed
+            outline = [next_up, *(o for o in rest if o["slice_id"] != around.id)]
         outline = [best, *(o for o in outline if o["slice_id"] not in whole and (not extract.is_short(doc) or o["kind"] == "chart"))]
     return {"outline": outline, "warnings": doc.warnings}
 

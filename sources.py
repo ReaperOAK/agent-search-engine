@@ -274,8 +274,10 @@ async def standards(fetcher, query):
         index = await load(fetcher, "https://peps.python.org/api/peps.json") or {}
         titles = {n: {stem(w) for w in words(p["title"])} for n, p in index.items() if n != "0" and p.get("status") in ("Accepted", "Final", "Active", "Provisional")}
         rare = {w: math.log(len(titles) / n) for w in {stem(w) for w in words(query)} if (n := sum(w in t for t in titles.values()))}
-        best = max(titles, key=lambda n: sum(rare.get(w, 0) for w in titles[n]) / (len(titles[n]) + 2) ** 0.5, default=None)
+        fit = lambda n: sum(rare.get(w, 0) for w in titles[n]) / (len(titles[n]) + 2) ** 0.5
+        best, second = [*sorted(titles, key=fit, reverse=True), None, None][:2]
         if best and len(titles[best] & set(rare)) > 1:
+            guess = not titles[best] <= set(rare) and bool(second) and fit(best) < 1.4 * fit(second)  # sure when the query has the whole title, or no other title is close
             out.append((f"https://peps.python.org/pep-{int(best):04d}/", f"PEP {best}: {index[best]['title']}", "The proposal itself, from python.org."))
     if re.search(r"\bIANA\b", query):
         page = await fetcher.get("https://www.iana.org/protocols", render=False)
