@@ -360,6 +360,12 @@ def defined(query, doc):
     return None
 
 
+def variant(query, title, text):
+    """Whether a passage opens with a named variant of the product: "Lambda MicroVMs" when the query says Lambda."""
+    names, known = set(re.findall(r"\b[A-Z]\w+", query)), set(content_words(f"{query} {title}"))
+    return any(a in names and b.lower() not in known for a, b in re.findall(r"\b([A-Z]\w+) (?=([A-Z]\w+))", text[:120]))
+
+
 def focus(query, doc, ranked, role=False, brief=False):
     """The few lines of the page that bear most on the query, word for word, as one slice. None when the page is short already. Brief: this page is the one source, so a few exact sentences do."""
     if not doc.slices:
@@ -386,7 +392,7 @@ def focus(query, doc, ranked, role=False, brief=False):
     base = likely(query, doc, units)
     top = sorted(range(len(units)), key=lambda i: -base[i])[:24]
     sem = rerank(short, [texts[i] for i in top])
-    score = {i: r + base[i] for i, r in zip(top, sem)}
+    score = {i: r + base[i] - 0.2 * (role and variant(query, doc.title, texts[i])) for i, r in zip(top, sem)}
     order = sorted(top, key=lambda i: -score[i])
     must = {}
     for q, a in ASKS:  # one passage for each thing asked
@@ -578,7 +584,7 @@ OFFICIAL = re.compile(r"\.(?:gov|edu|mil)(?:\.[a-z]{2})?$|\.int$|^(?:docs|develo
 ROLE_HINTS = [
     (r"financ|procure|budget|account|buyer|purchas|sales|cfo", "pricing plans minimum monthly charge cost per additional million requests free monthly allowance included usage", r"pric|billing|cost|plans?\b"),
     (r"engineer|develop|devops|sre|architect|programmer", "technical limits quotas memory limit for services CPU time per request API reference configuration", r"limit|quota|reference|api|config|runtime"),
-    (r"secur|compliance|privacy|risk|audit|ciso", "security design overview isolation boundary encryption at rest environment variables customer managed key patch time", r"secur|isolat|encrypt|trust|compliance|incident"),
+    (r"secur|compliance|privacy|risk|audit|ciso", "security design overview isolation boundary data encryption at rest customer managed key patch time", r"secur|isolat|encrypt|trust|compliance|incident"),
     (r"legal|lawyer|counsel|attorney", "terms law regulation contract", r"terms|legal|law|policy"),
     (r"disaster|relief|emergency|humanitarian", "disaster relief emergency feeding field kitchen deployment", r"relief|emergency|disaster|feeding"),
     (r"festival|event", "festival event catering permits vendor hire", r"festival|event|cater|hire"),

@@ -927,6 +927,14 @@ def test_search_url_shapes():
     assert finder.search_url("https://a.b/s", "x") == "https://a.b/s?q=x"
 
 
+def test_a_role_gets_the_product_before_its_named_variants():
+    title, query = "Harbor quotas - Acme Harbor", "Acme Harbor launch review memory limit"
+    assert finder.variant(query, title, "Harbor MicroBoats sets quotas for memory and storage.")
+    assert not finder.variant(query, title, "Harbor quotas for memory. A job can use up to 10 GB.")
+    assert not finder.variant(query, title, "Acme Harbor sets quotas for memory and storage.")
+    assert not finder.variant(query, "Harbor MicroBoats guide", "Harbor MicroBoats sets quotas for memory.")
+
+
 def test_a_page_keeps_the_role_that_ranked_it_best(monkeypatch):
     import server
     order = {"finance": ["price", "plans"], "engineering": ["limits", "price"]}
