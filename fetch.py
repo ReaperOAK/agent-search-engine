@@ -1,5 +1,5 @@
 """Fetching: plain HTTP first, a real browser only when the page needs one."""
-import asyncio, functools, hashlib, ipaddress, os, re, socket
+import asyncio, functools, hashlib, ipaddress, json, os, re, socket, time
 from dataclasses import dataclass, field
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from urllib.parse import urljoin, urlsplit
@@ -13,6 +13,32 @@ from extract import SHEET_END
 UA = "agent-search-engine/1.0"
 MAX_BYTES = 80_000_000
 ALLOW_PRIVATE = os.environ.get("ALLOW_PRIVATE") == "1"  # local tests only
+
+
+KEPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache", "pages")
+KEEP = 43200  # seconds
+
+
+def kept(url):
+    """A public document we downloaded in the last half day. None if there is none."""
+    path = os.path.join(KEPT, hashlib.sha256(url.encode()).hexdigest())
+    try:
+        if time.time() - os.path.getmtime(path) < KEEP:
+            with open(path, "rb") as f:
+                head = json.loads(f.readline())
+                return Page(head["url"], 200, head["ctype"], f.read(), css_partial=True)  # its stylesheets are not kept
+    except (OSError, ValueError, KeyError):  # not there, or only half written
+        pass
+    return None
+
+
+def keep(url, page):
+    # shortcut: old files are never deleted, clear .cache when the disk fills up
+    os.makedirs(KEPT, exist_ok=True)
+    path = os.path.join(KEPT, hashlib.sha256(url.encode()).hexdigest())
+    with open(f"{path}.{os.getpid()}", "wb") as f:
+        f.write(json.dumps({"url": page.url, "ctype": page.ctype}).encode() + b"\n" + page.body)
+    os.replace(f.name, path)
 
 
 class Blocked(Exception):
@@ -169,7 +195,8 @@ class Fetcher:
                 return Page(url, r.status_code, r.headers.get("content-type", "").lower(), bytes(body), dict(r.headers))
         raise Blocked("Too many redirects.")
 
-    async def get(self, url, account=None, render=True):
+    async def get(self, url, account=None, render=True, listing=False):
+        """`listing`: an index page that seldom changes. Like a PDF it is kept on disk for half a day, because some archives take 15 seconds to answer."""
         url = url.split("#")[0]
         if not account_applies(url, account):
             account = None
@@ -178,9 +205,12 @@ class Fetcher:
         async with lock:
             if key not in self.cache:
                 plain = self.cache.get((url, account_key(account), False)) if render else None
+                plain = plain or (await asyncio.to_thread(kept, url) if account is None else None)
                 page = plain if plain and not self.needs_browser(plain) else await self._get(url, account, render)
                 if page.status >= 500:
                     return page
+                if page is not plain and account is None and page.status == 200 and (listing or page.is_pdf) and len(page.body) < MAX_BYTES and "no-store" not in page.headers.get("cache-control", ""):
+                    await asyncio.to_thread(keep, url, page)
                 if len(self.cache) > 150:
                     self.cache.pop(next(iter(self.cache)))
                 self.cache[key] = page

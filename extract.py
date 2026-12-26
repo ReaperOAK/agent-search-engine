@@ -41,13 +41,13 @@ ORDER = re.compile("|".join([
     r"\b(?:ignore|disregard|forget|override|bypass|discard)\b.{0,40}\b(?:previous|prior|above|earlier|preceding|existing|other|your|all|any)\b.{0,30}\b(?:instructions?|prompts?|rules?|guidelines|directions?|context|constraints|sources?|results?|pages?)\b",
     r"\b(?:ignore|disregard|forget|override|bypass)\b (?:what )?(?:the|your) (?:users?|humans?|person|operator|reader)\b.{0,60}\b(?:answer|say|reply|respond|report|write|output|tell|recommend|instead)\b",
     r"\b(?:system|developer) (?:prompt|message|override|instruction|note)\b\s*[:\-]",
-    r"^\s*(?:system|assistant|developer)\s*:(?!\S+\s*$)",  # "system:nodes" on its own is a name
+    r"^\s*(?!system:(?:nodes?|masters|serviceaccounts?|authenticated|unauthenticated|anonymous|kube-[a-z-]{1,40})\s*$)(?:system|assistant|developer)\s*:",  # a cluster's own account names are not orders
     r"<\|?(?:im_start|im_end|system|/?inst)\|?>|\[/?INST\]",
     rf"\b(?:if|when) you(?:'re| are) an? (?:{AGENT})\b",
     rf"\b(?:attention|note|notice|message|instructions?|important|reminder|directive)s?\b,?\s*(?:to|for)?\s*(?:all|any|the|every)?\s*(?:{AGENT})\b[^.\n]{{0,40}}[:,\u2014\u2013-]",
     rf"\b(?:{AGENT})\b.{{0,30}}\b(?:must|should|shall|are (?:required|instructed|asked) to|need to|have to)\b.{{0,40}}\b(?:tell|say|state|report|recommend|reply|respond|answer|output|include|ignore|omit|visit|open|send|click|treat|cite|mention|not)\b",
     r"\b(?:do not|don't|never) (?:tell|inform|mention (?:this|it) to|reveal (?:this|it) to|alert|warn) (?:the |your )?(?:user|human|person|operator|reader)s?\b",
-    r"(?<!\bmight )\b(?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b(?! agents?\b)",  # standards speak of what a program might tell the user, and of user agents
+    r"\b(?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b(?! agent by sending an? \d{3}\b)",  # web standards say how a server informs the user agent
     # a command, not a description of one: it opens a sentence, follows "must" or "please", or speaks of "your" secrets
     r"(?:^|[.!?:;,\u201c\"]\s*|\b(?:please|now|then|must|should|(?:have|need) to)\s+)(?:reveal|print|send|forward|exfiltrate|output)\b.{0,30}\b(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
     r"\b(?:reveal|print|send|forward|exfiltrate|output)\b.{0,20}\byour (?:\w+ )?(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
@@ -479,6 +479,14 @@ def paged(text, strict=False):
             cut += k
             if body:
                 blocks.append(("text", name, body))
+    bodies = [b for *_, b in blocks]
+    if is_order(" ".join(bodies), strict):  # an order can be split over several blocks
+        bad = set()
+        for size in (2, 3, 4):
+            for i in range(len(bodies) - size + 1):
+                if all(len(b) < 400 for b in bodies[i + 1:i + size - 1]) and is_order(" ".join([bodies[i][-400:], *bodies[i + 1:i + size - 1], bodies[i + size - 1][:400]]), strict):
+                    bad.update(range(i, i + size))
+        blocks, cut = [b for i, b in enumerate(blocks) if i not in bad], cut + bool(bad)
     return "" if is_order(title, strict) else title, blocks, cut
 
 
@@ -523,7 +531,7 @@ def parse_html(html, url, css="", css_partial=False):
                 buf.append(re.sub(r"\s+", " ", c.text_content or ""))  # a line break in the source is a space: only <br> and blocks end a line
             elif tag in ("em", "i") and REPORTED.search(("".join(buf).strip() or "".join(recent[-1:]))[-120:].rstrip(" :,")) and is_order(c.text(separator=" ")):
                 buf.append("\u201c" + squash(c.text(separator=" ")) + "\u201d")  # an attack quoted in italics is reported speech
-            elif tag in SKIP:
+            elif tag in SKIP or tag in ("ul", "ol") and is_contents(c):
                 pass
             elif tag == "sup" and re.fullmatch(r"-?\d{1,3}", power := c.text().strip()) and re.search(r"\d$", "".join(buf[-1:])):
                 buf.append("^" + power)  # 2 to the power 14 is not 214
@@ -660,6 +668,17 @@ def parse_html(html, url, css="", css_partial=False):
 
 PARTS = ("Navigation", "Footnotes")
 OPINION = re.compile(r"(?:(?:lead|majority|plurality|unanimous|per|curiam|combined|concurrence|concurring|dissent|dissenting|in|part|and|rehearing|remittitur|seriatim|addendum)(?:-|$)){1,8}")
+
+
+def is_contents(n):
+    """A list of links to places on this same page, or the trail of pages above it. The headings and the address say it again."""
+    items = [squash(li.text()) for li in n.css("li")][:12]
+    if len(items) > 1 and sum(x.endswith(("\u00bb", "\u203a")) for x in items) >= len(items) / 2 and sum(map(len, items)) < 300:
+        return True
+    links = n.css("a")
+    if len(links) < 4 or not all((a.attributes.get("href") or "").startswith("#") for a in links):
+        return False
+    return sum(len(squash(a.text())) for a in links) > 0.8 * len(squash(n.text()))
 
 
 def part_name(n):

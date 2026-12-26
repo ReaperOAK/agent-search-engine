@@ -211,8 +211,7 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bmanaged keys?\b", r"\b(?:can|may|prefer|optional\w{0,2}|instead)\b[^.]{0,80}\bcustomer[- ]managed\b|\bcustomer[- ]managed\b[^.]{0,80}\b(?:instead|optional\w{0,2}|if you)\b"),
     (r"\bencrypt", r"\bencrypt\w*\b[^.]{0,160}\bkeys?\b"),
     (r"\bexcept(?:ion)?s?\b|\bforbid|\bprohibit|\bmust not\b", r"\bmust not\b|\b(?:is|are) not (?:allowed|permitted)\b|\bunless\b"),
-    (r"\bversion\b", r"\b[A-Z]\w+-Version:?\s+\d+\.\d+"),  # the header of a proposal
-    (r"\bversions?\b", r"\b(?:since|starting with|starting from|as of|from|in)\b[^.\n]{0,30}\b\d+\.\d+\b"),
+    (r"\bversions?\b", r"\b(?:since|starting with|starting from|as of|from|in)\b[^.\n]{0,30}\b\d+\.\d+\b|\b[A-Z]\w+-Version:?\s+\d+\.\d+"),  # or the header of a proposal
     (r"\bpatch(?:es|ing)?\b|\bvulnerabilit", r"\bpatch\w*\b[^.]{0,120}\b\d+ (?:hours?|days?)\b"),
     (r"\bisolat", r"\bisolat\w+[^.]{0,120}\b(?:process|memory|tenants?|customers?|other|each|separate)\b"),
     (r"\bisolat|\bboundar", r"\b(?:boundar\w{1,4}|sandbox\w{0,5}|isolat\w{1,4})\b[^.]{0,80}\b(?:virtual machines?|hypervisor|micro-?vms?|isolates?|processes)\b"),
@@ -220,9 +219,10 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bopinion\b", r"\bwe (?:now |therefore |also )?(?:hold|conclude|think|believe)\b|\brequires? us to\b|\bseems? to us\b"),  # the court's own reasoning, not a party's or an older case's
     (r"\baccepted\b|\bacceptance\b", r"\baccept\w+\b[^.]{0,120}(?<![\d,])\d[\d,]{2,20}\b|(?<![\d,])\d[\d,]{2,20}\b[^.]{0,120}\baccept\w+"),
 ]]
-BACK = re.compile(r"^(?:.* > )?(?:references?|notes?|citations?|sources?|bibliography|external links|further reading|see also|footnotes?|head matter|navigation|web resources|related\b.*)(?::|$)", re.I)
+BACK = re.compile(r"^(?:.* > )?(?:references?|notes?|citations?|sources?|bibliography|external links|further reading|see also|footnotes?|head matter|navigation|index|(?:table of )?contents|web resources|related\b.*)(?::|$)", re.I)
 WINDOW, FOCUS = 80, 420  # tokens
-SENTENCE, BRIEF = 40, 160  # the same, on a page that is the one source
+SENTENCE, BRIEF, HOLDING = 40, 220, 160  # the same, on a page that is the one source; a question about a cited case wants one holding
+FACT = 16  # tokens a line, at most, in a list of facts
 NEW = 0.5  # how much a passage gains when it covers a part of the question that the others leave open
 SHORT = 200  # a section or table up to this size is not cut
 TITLE = 60  # characters; the agent pays for these too
@@ -281,7 +281,7 @@ def rows_for(query, s, page=""):
     # a column the query names by its short form (GF, EPS) and a longer table both speak for this one
     short = set(re.findall(r"\b[A-Z]{2,5}\b", query)) & set(re.findall(r"\b[A-Z]{2,5}\b", " ".join(lines[:head]))) - set(re.findall(r"\w+", page))
     named = len({x[4] for x in sure if x[0] == 1 and x[4]}) - 1  # several different rows named in full
-    worth = min(3, max(x[0] * x[1] for x in sure) + max(0, named)) + len(short) + 0.5 * literal + 0.2 * math.log10(len(lines))
+    worth = min(3, max(x[0] * x[1] for x in sure) + max(0, named)) + 1.5 * len(short) + 0.5 * literal + 0.2 * math.log10(len(lines))
     return sorted({i for x in sure for i in (x[2], x[3]) if i is not None}), worth
 
 
@@ -350,10 +350,12 @@ def defined(query, doc):
             ps = extract.pieces(s) if s.kind == "section" else []
             for i, p in enumerate(ps[:-1]):
                 if len(p) < 80 and re.match(rf"\W{{0,4}}{name}\b(?! \w)", p):
-                    end = next((j for j in range(i + 2, len(ps)) if len(ps[j]) < 80 and NAME.match(ps[j].lstrip("- `*"))), len(ps))
-                    run = list(range(i, end))
-                    while len(run) > 2 and extract.tokens(extract.part(s, run)) > BRIEF:
-                        run.pop()
+                    run, held = [i, i + 1], len(p) + len(ps[i + 1])
+                    for j in range(i + 2, len(ps)):
+                        held += len(ps[j]) + 1
+                        if held > 4 * BRIEF or len(ps[j]) < 80 and NAME.match(ps[j].lstrip("- `*")):
+                            break
+                        run.append(j)
                     return s, run
     return None
 
@@ -398,20 +400,21 @@ def focus(query, doc, ranked, role=False, brief=False):
     asked = {w: math.log(1 + len(top) / n) for w in set(content_words(stems(short))) if (n := sum(w in h for h in has.values()))}  # rare words say more
     news = lambda i: sum(v for w, v in asked.items() if w in has[i] and w not in seen) / (sum(asked.values()) or 1)
     picks, used, told, seen = {}, 0, [], set()
+    budget = FOCUS if not brief else HOLDING if CITATION.search(query) else BRIEF
     if entry := defined(query, doc):
         text = extract.part(*entry)
         picks, used, told = {entry[0].id: entry[1]}, extract.tokens(text), [set(content_words(text))]
         seen = set(content_words(stems(text)))
     while first or rest:  # next comes what is good and speaks of a part of the question not yet covered
-        i = first.pop(0) if first else rest.pop(max(range(len(rest)), key=lambda k: score[rest[k]] + NEW * news(rest[k])))
+        i = first.pop(0) if first else rest.pop(max(range(len(rest)), key=lambda k: score[rest[k]] + NEW * (not role) * news(rest[k])))
         s, run, head, text = units[i]
         n, words = extract.tokens(text if s.id in picks else head + text), set(content_words(text))
         if any(len(words & t) > 0.6 * len(words) for t in told):  # a summary and the text it sums up say the same thing
             continue
-        if used and used + n > (BRIEF if brief else FOCUS):
+        if used and used + n > budget:
             break
         size = extract.tokens(s.content)
-        if s.kind != "chart" and size <= SHORT and (not brief or s.kind == "table" or s.content.startswith("## ")):
+        if s.kind != "chart" and size <= SHORT and (not brief or s.kind == "table" or s.content.startswith("## ") and size < FACT * len(extract.pieces(s))):
             if s.id not in picks or len(picks[s.id]) < len(extract.pieces(s)):  # half of a short fact box misleads: take all of it
                 picks[s.id], n = list(range(len(extract.pieces(s)))), size if brief else n
         else:

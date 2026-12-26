@@ -109,7 +109,7 @@ async def anthology(fetcher, query):
     if not m or not re.search(r"proceedings|accepted|papers?|conference|front ?matter", query, re.I):
         return []
     venue = m[1].lower()
-    page = await fetcher.get(f"https://aclanthology.org/venues/{venue}/", render=False)
+    page = await fetcher.get(f"https://aclanthology.org/venues/{venue}/", render=False, listing=True)
     if page.status != 200:
         return []
     years = sorted({int(y) for y in re.findall(rf"/volumes/(\d{{4}})\.{venue}-(?:long|main)/", page.text)}, reverse=True)
