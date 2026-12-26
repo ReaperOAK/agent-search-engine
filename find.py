@@ -278,6 +278,9 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
             why.append(f"matches the {role} role")
         if r["date"] and newest and r["date"] < newest:
             s -= min(0.2, (date.fromisoformat(newest) - date.fromisoformat(r["date"])).days / 3650)
+        if r.get("status", 200) >= 400:  # a source we cannot open is no use to the agent
+            s, trust = s - 1, trust - 0.2
+            why.append("could not be opened")
         if r.get("wall"):
             why.append("needs a login")
         r["score"], r["trust"] = s, max(0.05, min(0.99, r.get("trust") if r.get("primary") else trust))

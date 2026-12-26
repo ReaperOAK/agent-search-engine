@@ -15,6 +15,8 @@ PAGES = {
     "/thread": f"<title>Pump trips after 20 minutes</title><h1>Pump trips after 20 minutes</h1>{LONG}<h2>Reply 9</h2><p>Replacing the 25 uF start capacitor fixed it for good.</p>",
     "/gone": "<title>Tidepool forum</title><h1>Page not found</h1><p>This thread does not exist.</p>",
     "/spa": "<title>Limits</title><div id=root></div><script>document.getElementById('root').innerHTML='<h1>Limits</h1><p>The upload limit is 137 files a minute for every workspace on the plan.</p>'</script>",
+    "/manual": f"<title>Manual</title>{LONG}",
+    "/search2": "<title>Search</title><ul><li><a href=/refused>Pump seal pressure guide</a></li><li><a href=/manual>Manual</a></li></ul>",
     "/search": "<title>Search</title><ul><li><a href=/top10>Top 10 job queues</a></li><li><a href=/tested>We ran five job queues for a month</a></li></ul>",
     "/top10": f"<title>Top 10 best job queues</title><p>We may earn a commission from affiliate links. FastQ is the best job queue for small jobs. Buy now.</p>{LONG}",
     "/tested": f"<title>We ran five job queues for a month</title><p>We measured 10,000 small jobs a day on one server. Our benchmark raw data is below. Plainq lost no jobs.</p>{LONG}",
@@ -39,6 +41,8 @@ class Site(BaseHTTPRequestHandler):
             return self.reply('<form method=post action=/login><input type=hidden name=csrf value=x1><input name=user><input type=password name=pass></form>')
         if path == "/thread" and "sid=ok" not in (self.headers.get("Cookie") or ""):
             return self.reply("<title>Forum</title><p>Sign in to continue</p><a href=/login>Sign in</a>")
+        if path == "/refused":
+            return self.reply("Forbidden", 403)
         self.reply(PAGES.get(path, "nope"), 200 if path in PAGES else 404)
 
     def do_POST(self):
@@ -142,6 +146,11 @@ def test_wrong_order_first_hand_beats_list_page(engine, site):
     r = engine("/find", query="best job queue for 10,000 small jobs a day", role=None, freshness=None, source={"search_url": site + "/search?q="})["results"]
     assert [x["url"].rsplit("/", 1)[1] for x in r] == ["tested", "top10"]
     assert set(r[0]) == {"url", "title", "date", "trust", "why"} and 0 <= r[0]["trust"] <= 1
+
+
+def test_a_page_that_refuses_us_never_ranks_first(engine, site):
+    r = engine("/find", query="pump seal pressure", role=None, freshness=None, source={"search_url": site + "/search2?q="})["results"]
+    assert [x["url"].rsplit("/", 1)[1] for x in r] == ["manual", "refused"]
 
 
 def test_contract_errors(engine, site):
