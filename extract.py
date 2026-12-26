@@ -91,8 +91,11 @@ def is_order(text, strict=False):
 def speaks_order(strings):
     """An order can be split over any number of neighbours, and can open at any of them. For text no visitor sees, so softer orders count too."""
     strings = [unicodedata.normalize("NFKC", s) for s in strings]
-    whole, starts = " ".join(strings), itertools.accumulate((len(s) + 1 for s in strings), initial=0)
-    return is_order(whole, True) or any(OPENING.match(whole, i) for i in starts)
+    for form in (strings, [LINK.sub(r"\1", s) for s in strings]):  # is_order explains the links
+        whole, starts = " ".join(form), itertools.accumulate((len(s) + 1 for s in form), initial=0)
+        if is_order(whole, True) or any(OPENING.match(whole, i) for i in starts):
+            return True
+    return any(is_order(s, True) for s in strings)
 
 
 def scrub(text, strict=False):
