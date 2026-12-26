@@ -25,6 +25,7 @@ cp .env.example .env               # then add your Tavily key
 ```bash
 python server.py --port 8787                           # start the engine
 python ask.py "Cloudflare Workers paid plan" Finance   # try a query, with an optional role
+python ask.py --all                                    # every public practice prompt
 python -m pytest -q tests                              # local eval
 ```
 
@@ -41,10 +42,10 @@ Do not run `MODE=practice` or `MODE=final` yourself. See [docs/RUNS.md](docs/RUN
 | File | Job |
 | --- | --- |
 | `server.py` | HTTP contract, warnings, request log |
-| `find.py` | Web and site search, ranking, roles, spam and age signals |
+| `find.py` | Slice ranking, web and site search, roles, spam and age signals |
 | `sources.py` | SEC filings, US case law, ACL Anthology |
 | `fetch.py` | HTTP first, browser only when needed, logins kept apart |
 | `extract.py` | Hidden-text and injection cleaning, slices, tables, charts, dates |
 | `tests/` | Local eval, named after the grader's failure reasons |
 
-Plan: [docs/PRD.md](docs/PRD.md). Work split: [docs/TEAM.md](docs/TEAM.md).
+What we are building: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plan: [docs/PRD.md](docs/PRD.md). Work split: [docs/TEAM.md](docs/TEAM.md).

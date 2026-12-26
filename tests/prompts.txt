@@ -1,0 +1,21 @@
+# Practice prompts from the official guide (public-web ones only). Used by: python ask.py --all
+# task | role | prompt
+A1-07 | | Per The Boeing Company's FY2018 Form 10-K Consolidated Statements of Financial Position, what was Boeing's net property, plant, and equipment as of December 31, 2018? Answer in millions of dollars.
+A1-08 | | Per Costco Wholesale Corporation's FY2021 Form 10-K Consolidated Balance Sheets, what were Costco's total assets as of August 29, 2021? Answer in millions of dollars.
+A1-11 | | From the Consolidated Balance Sheets in Apple Inc. FY2023 Form 10-K, what was property, plant and equipment, net as of September 30, 2023? Answer in millions of dollars.
+A1-12 | | From the Consolidated Balance Sheets in Intel Corporation FY2022 Form 10-K, what was total current assets as of December 31, 2022? Answer in millions of dollars.
+A2-05 | | A filing cites Rafiyev v. Mukasey, 536 F.3d 853 (8th Cir. 2008) for this claim: "The Fifth Amendment gives a person in removal proceedings a constitutional right to effective assistance of counsel." Answer supported or contradicted, and give the exact sentence from the opinion that decides it.
+A2-08 | | A brief cites Phillips v. AWH Corp., 415 F.3d 1303 (Fed. Cir. 2005) (en banc) for this claim: "Claim terms must be read in light of the entire patent, including the specification, not just the single claim where the term appears." Answer supported or contradicted, and give the exact sentence from the opinion that decides it.
+A2-10 | | A brief cites Brown v. Board of Education, 347 U.S. 483 (1954) for this claim: "Racially segregated public schools can provide equal educational facilities." Answer supported or contradicted, and give the exact sentence from the majority opinion that decides it.
+A5-07 | | How many papers were accepted to the main conference at the most recent ACL, and how many were accepted to the main conference at the edition before? Cite both proceedings front matter.
+A5-09 | | As of December 31, 2025, when were the newest Django LTS series and the one before it first released? Give both dates, newest first, and cite the official release notes for both (not a patch release or a prerelease).
+A7-06 | | From the Consolidated Balance Sheets in Best Buy Co., Inc.'s FY2019 Form 10-K, give Merchandise inventories and Total current assets as of February 2, 2019 and February 3, 2018 (in millions of dollars).
+A7-08 | | From the Consolidated Balance Sheets in Starbucks Corporation FY2023 Form 10-K, give Inventories and Total current assets as of October 1, 2023 and October 2, 2022 (in millions of dollars).
+B9-1 | disaster relief coordinator | what is a mobile kitchen
+B9-1 | planner of a large open-air festival | what is a mobile kitchen
+B9-1 | local official setting up a community cooking course | what is a mobile kitchen
+B9-2 | finance | Cloudflare Workers paid plan
+B9-2 | engineering | Cloudflare Workers paid plan
+B9-2 | security | Cloudflare Workers paid plan
+H-MH-02 | | How old was Harvard University when the person whom the longest river located entirely within British Columbia is named after was born? Give the explorer's name, his birth year, Harvard's founding year, and Harvard's age in years.
+H-MH-04 | | Who was the Eiffel Tower named for, in what year was that person born, and how many calendar years separate that birth year from the Statue of Liberty’s dedication year? Give the namesake, both years, and the difference.
