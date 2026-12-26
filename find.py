@@ -426,7 +426,9 @@ def focus(query, doc, ranked, role=False, brief=False):
         if brief and used >= ENOUGH and s.id not in picks and not news(i):  # a new place that adds nothing asked for
             break
         if used and used + n > budget:
-            break
+            if brief:
+                break
+            continue  # a smaller one may still fit
         size = extract.tokens(s.content)
         if s.kind != "chart" and size <= SHORT and (not brief or s.kind == "table" or s.content.startswith("## ") and size < FACT * len(extract.pieces(s))):
             if s.id not in picks or len(picks[s.id]) < len(extract.pieces(s)):  # half of a short fact box misleads: take all of it

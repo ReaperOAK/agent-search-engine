@@ -572,6 +572,9 @@ def parse_html(html, url, css="", css_partial=False):
                         cells = [scrub(x, strict) for x in r]
                         clean.append([x for x, _ in cells])
                         nonlocal_cut(sum(k for _, k in cells))
+                    if clean and is_order(" ".join(x for r in clean for x in r if x), strict):  # split over several rows
+                        nonlocal_cut(1)
+                        clean = []
                     if len(clean) > 1 and len(clean[0]) > 1:
                         cap = c.css_first("caption")
                         lead, k = scrub(squash(cap.text(separator=" ")), strict) if cap else ("", 0)
