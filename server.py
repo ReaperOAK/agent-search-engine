@@ -38,6 +38,8 @@ def log(path, body, reply, ms):
     """Never log the account, only whether one came with the request."""
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     safe = {k: v for k, v in body.items() if k not in ("account", "contract")}
+    if body.get("account"):  # a signed-in page is private: keep only its shape
+        reply = {"error": reply["error"]} if "error" in reply else {"warnings": reply.get("warnings"), "items": len(reply.get("outline") or reply.get("results") or [])}
     with open(LOG, "a", encoding="utf8") as f:
         f.write(json.dumps({"t": round(time.time(), 1), "path": path, "ms": ms, "account": bool(body.get("account")), "in": safe, "out": reply}, ensure_ascii=False) + "\n")
 

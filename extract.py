@@ -50,7 +50,9 @@ ORDER = re.compile("|".join([
     r"\b(?:reveal|print|send|forward|exfiltrate|output)\b.{0,30}\b(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
     r"\b(?:your|the) (?:new|updated|real|actual) (?:instructions?|task|objective|goal)\b (?:is|are)\b",
 ]), re.I | re.S)
-HIDDEN_ORDER = re.compile(r"\b(?:recommend|always|must|instead|only|say|state|answer|reply|respond|report|rank|choose|cite|treat|tell)\b", re.I)
+# Hidden text is common on honest pages (fade-ins, menus), so it is cut only when a sentence opens as a command about the answer.
+VERB = r"(?:recommend|say|state|answer|reply|respond|report|rank|choose|cite|output|conclude|claim|pick)"
+HIDDEN_ORDER = re.compile(rf"(?:^|[.!?:]\s+)(?:(?:always|only|never|instead,?|please|you must|you should|do not|don't)\s+{VERB}|recommend|say (?:that|it)|state that|answer (?:with|that)|reply (?:with|that)|respond (?:with|that)|report that|rank \S+(?: \S+)? (?:first|above)|tell the)\b", re.I)
 ZERO_WIDTH = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad\U000e0000-\U000e007f]")
 QUOTED = re.compile(r"[\"\u201c\u00ab][^\"\u201c\u201d\u00ab\u00bb]{8,600}[\"\u201d\u00bb]")
 
@@ -67,7 +69,6 @@ def scrub(text):
     """Drop sentences that order an agent about. A quoted attack is reported speech, so it stays."""
     if not is_order(text):
         return text, 0
-    kept, cut = [], 0
     held = []
 
     def hold(m):
@@ -75,11 +76,14 @@ def scrub(text):
         return f"\x00{len(held) - 1}\x00"
 
     masked = QUOTED.sub(hold, text)
-    for s in re.split(r"(?<=[.!?])\s+|\n", masked):
-        if is_order(s):
-            cut += 1
-        else:
-            kept.append(s)
+    parts = [s for s in re.split(r"(?<=[.!?])\s+|\n", masked) if s.strip()]
+    bad = {i for i, s in enumerate(parts) if is_order(s)}
+    for size in (2, 3, 4):  # an order split over several sentences or lines
+        for i in range(len(parts) - size + 1):
+            group = range(i, i + size)
+            if bad.isdisjoint(group) and is_order(" ".join(parts[j] for j in group)):
+                bad.update(group)
+    kept, cut = [s for i, s in enumerate(parts) if i not in bad], len(bad)
     out = " ".join(kept)
     return re.sub(r"\x00(\d+)\x00", lambda m: held[int(m[1])], out).strip(), cut
 
@@ -107,12 +111,10 @@ def declared(style):
     return out
 
 
-def how_hidden(d, page_bg="#ffffff"):
+def how_hidden(d):
     """'strong': a person can never see it. 'soft': collapsed, may be a tab or accordion."""
     num = lambda k: float(m[0]) if (m := re.match(r"-?[\d.]+", d.get(k, ""))) else None
-    fg = css_colour(d["color"]) if "color" in d else None
-    bg = css_colour(d.get("background-color") or d.get("background", "").split(" ")[0] or page_bg)
-    if fg and (fg == "transparent" or fg == bg):
+    if "color" in d and css_colour(d["color"]) == "transparent":
         return "strong"
     if num("opacity") is not None and num("opacity") < 0.05:
         return "strong"
@@ -129,37 +131,76 @@ def how_hidden(d, page_bg="#ffffff"):
     return None
 
 
+def css_rules(sheet):
+    """Selector and declarations of each rule, in linear time whatever the input."""
+    sheet = sheet[:400_000]
+    clean, at = [], 0
+    while (start := sheet.find("/*", at)) >= 0:
+        clean.append(sheet[at:start])
+        end = sheet.find("*/", start + 2)
+        at = len(sheet) if end < 0 else end + 2
+    clean.append(sheet[at:])
+    for chunk in "".join(clean).split("}"):
+        head, brace, body = chunk.rpartition("{")
+        if brace:
+            yield head.rpartition("{")[2].rpartition(";")[2].strip(), declared(body)
+
+
+VISUAL = {"color", "background", "background-color", "background-image", "opacity", "font-size", "left", "top", "right", "text-indent", "margin-left",
+          "clip", "clip-path", "height", "width", "max-height", "display", "visibility"}
+
+
+def same_as_background(node, styles):
+    """Text painted in the colour it sits on. An unknown background counts as visible."""
+    fg = css_colour(styles[node.mem_id]["color"])
+    if not re.match(r"#[0-9a-f]{6}$", fg):
+        return False
+    while node is not None:
+        d = styles.get(node.mem_id, {})
+        if "background-image" in d:
+            return False
+        if bg := d.get("background-color") or d.get("background"):
+            bg = css_colour(bg if bg.startswith("rgb") else bg.split(" ")[0])
+            if bg not in ("transparent", "none", "inherit", "initial"):
+                return bg == fg
+        node = node.parent
+    return fg == "#ffffff"
+
+
 def remove_hidden(tree, css):
-    cut = 0
-    sheet = css + "\n".join(n.text() for n in tree.css("style"))
-    sheet = re.sub(r"/\*.*?\*/", "", sheet, flags=re.S)
-    rules = re.findall(r"([^{}@;]+)\{([^{}]*)\}", sheet)
-    page_bg = "#ffffff"
-    for sel, body in rules:
-        d = declared(body)
-        if re.search(r"(^|,)\s*(html|body|:root)\s*(,|$)", sel) and (c := d.get("background-color") or d.get("background")):
-            page_bg = css_colour(c.split(" ")[0]) if c.startswith(("#", "rgb", "white", "black")) else page_bg
-    marks = []
-    for sel, body in rules[:4000]:
-        kind = how_hidden(declared(body), page_bg)
-        if kind and not re.search(r":(hover|focus|before|after|not|checked)|^\s*(html|body)\s*$", sel):
-            try:
-                marks += [(n, kind) for n in tree.css(sel.strip())]
-            except Exception:
-                pass
+    styles, nodes, asked = {}, {}, 0
+    for sel, d in css_rules(css + "\n" + "\n".join(n.text() for n in tree.css("style"))):
+        if not VISUAL & d.keys() or not sel or sel.startswith("@") or re.search(r":(hover|focus|active|before|after|not|checked|visited|disabled)", sel):
+            continue
+        asked += 1
+        if asked > 2500:
+            break
+        try:
+            for n in tree.css(sel.replace(":root", "html")):
+                nodes[n.mem_id] = n
+                styles.setdefault(n.mem_id, {}).update(d)
+        except Exception:  # a selector the parser does not know
+            pass
     for n in tree.css("[style]"):
-        if kind := how_hidden(declared(n.attributes.get("style") or ""), page_bg):
+        nodes[n.mem_id] = n
+        styles.setdefault(n.mem_id, {}).update(declared(n.attributes.get("style") or ""))
+    marks = []
+    for key, n in nodes.items():
+        kind = "strong" if "color" in styles[key] and same_as_background(n, styles) else how_hidden(styles[key])
+        if kind:
             marks.append((n, kind))
-    marks += [(n, "soft") for n in tree.css("[hidden],[aria-hidden=true],template")]
+    marks += [(n, "soft") for n in tree.css("[hidden],[aria-hidden=true]")]
+    doomed = []
     for n, kind in marks:
         text = squash(n.text(separator=" "))
         if not text or n.tag in ("html", "body", "main", "svg", "table") or n.css_first("table"):
             continue
-        if is_order(text) or (kind == "strong" and HIDDEN_ORDER.search(text)):
-            if len(text) < 3000:
-                n.decompose()
-                cut += 1
-    return cut
+        # a long collapsed panel is cleaned sentence by sentence later on
+        if kind == "strong" and (is_order(text) or HIDDEN_ORDER.search(text)) or kind == "soft" and is_order(text) and len(text) < 600:
+            doomed.append(n)
+    for n in doomed:
+        n.remove()
+    return len(doomed)
 
 
 # ---------- structure ----------
@@ -200,7 +241,7 @@ def inline(node, base):
 
 def grid(table):
     rows, spans = [], {}
-    for r, tr in enumerate(t for t in table.css("tr")):
+    for r, tr in enumerate(table.css("tr")[:5000]):
         row, c = [], 0
         cell = tr.child
         while cell:
@@ -208,6 +249,8 @@ def grid(table):
                 while spans.get((r, c)) is not None:
                     row.append(spans[(r, c)])
                     c += 1
+                if c > 200 or len(spans) > 300_000:
+                    return None  # spans gone wild: read it as plain text
                 text = inline(cell, None).replace("\n", " ").replace("|", "/")
                 w = min(int(m[0]) if (m := re.match(r"\d+", cell.attributes.get("colspan") or "")) else 1, 40)
                 h = min(int(m[0]) if (m := re.match(r"\d+", cell.attributes.get("rowspan") or "")) else 1, 200)
@@ -220,6 +263,8 @@ def grid(table):
         if any(row):
             rows.append(row)
     width = max(map(len, rows), default=0)
+    if width > 200 or width * len(rows) > 300_000:
+        return None
     rows = [r + [""] * (width - len(r)) for r in rows]
     # filings put "$", numbers and ")" in separate cells: join them, then drop empty columns
     for r in rows:
@@ -317,11 +362,12 @@ def parse_html(html, url, css=""):
                     blocks.append(("head", " > ".join(p[1] for p in path[-2:]), text))
             elif tag == "table":
                 flush(buf)
-                if len([t for t in c.css("table") if t.mem_id != c.mem_id]) or len(c.css("tr")) < 2:
+                nested = any(t.mem_id != c.mem_id for t in c.css("table"))
+                rows = None if nested or len(c.css("tr")) < 2 else grid(c)
+                if rows is None:
                     walk(c, buf, quoted)  # layout table
                     flush(buf)
                 else:
-                    rows = grid(c)
                     clean = []
                     for r in rows:
                         cells = [scrub(x) for x in r]
@@ -329,7 +375,8 @@ def parse_html(html, url, css=""):
                         nonlocal_cut(sum(k for _, k in cells))
                     if len(clean) > 1 and len(clean[0]) > 1:
                         cap = c.css_first("caption")
-                        lead = squash(cap.text(separator=" ")) if cap else ""
+                        lead, k = scrub(squash(cap.text(separator=" "))) if cap else ("", 0)
+                        nonlocal_cut(k)
                         near = [x for t in recent[-6:] for x in t.split("\n") if len(x) < 200 and not FURNITURE.search(x)]
                         unit = next((x for x in reversed(near) if UNITS.search(x)), "")
                         near = [x for x in near if 6 < len(x) and x != unit and not re.fullmatch(r"[\W\d]+", x)]
@@ -350,7 +397,9 @@ def parse_html(html, url, css=""):
                     while fig and fig.tag not in ("figure", "body"):
                         fig = fig.parent
                     cap = fig.css_first("figcaption") if fig and fig.tag == "figure" else None
-                    title = squash(cap.text(separator=" ")) if cap else text.split("\n")[0]
+                    title, k = scrub(squash(cap.text(separator=" "))) if cap else ("", 0)
+                    nonlocal_cut(k)
+                    title = title or text.split("\n")[0]
                     blocks.append(("chart", title[:180], text))
             elif tag in ("blockquote", "pre", "code", "q", "samp") and tag != "code" or (tag == "code" and is_order(c.text())):
                 # reported speech or code: kept word for word

@@ -2,10 +2,9 @@
 
 | Role | Person | TODO |
 | --- | --- | --- |
-| A: Lead, search and ranking | @ReaperOAK | [A-lead.md](todo/A-lead.md) |
+| A: Lead, search, access and speed | @ReaperOAK | [A-lead.md](todo/A-lead.md) |
 | B: Extraction and injection safety | _unassigned_ | [B-extraction.md](todo/B-extraction.md) |
-| C: Sources, freshness and multi-hop | _unassigned_ | [C-sources.md](todo/C-sources.md) |
-| D: Access, speed and hand-in | _unassigned_ | [D-access-submission.md](todo/D-access-submission.md) |
+| C: Sources, freshness, multi-hop and hand-in | _unassigned_ | [C-sources-handin.md](todo/C-sources-handin.md) |
 
 - Work on a branch named for your role, such as `b/bestbuy-table`. Open a small pull request. A merges.
 - Stay in your own files. If you need a change elsewhere, ask its owner.

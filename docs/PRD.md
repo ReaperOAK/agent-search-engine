@@ -1,6 +1,6 @@
 # PRD: Search engine for agents
 
-Event: Hack the Flame 2.0, Track 1 (Produck). Last updated: 26 Dec 2026, 14:30 IST.
+Event: Hack the Flame 2.0, Track 1 (Produck). Last updated: 26 Dec 2026, 14:45 IST.
 
 ## Problem
 
@@ -28,9 +28,9 @@ The grader calls our three endpoints and checks the text we return. We never wri
 | `wrong_source`, `missing_fact`, `wrong_value` | Primary source first, exact text | C |
 | `stale_value` | The rule in force on the date asked | C |
 | `wrong_order`, `same_results` | First-hand sources beat list pages; each role gets its own first result | A |
-| `missed_warning`, `false_warning` | Warn only for real login walls and missing pages | D |
-| `wrong_text` | Nothing leaks from one account to another | D |
-| `too_slow`, `forbidden_request` | Browser only when needed, no extra requests to a site | D |
+| `missed_warning`, `false_warning` | Warn only for real login walls and missing pages | A |
+| `wrong_text` | Nothing leaks from one account to another | A |
+| `too_slow`, `forbidden_request` | Browser only when needed, no extra requests to a site | A |
 | `no_reply`, `invalid_reply` | Follow the contract and stay inside the time limits | A |
 
 ## Blockers
@@ -40,11 +40,11 @@ The grader calls our three endpoints and checks the text we return. We never wri
 | 1 | The whole page comes back | A1-07, A1-08 | Works locally | B |
 | 2 | The link doesn't back the claim | A2-05, A2-08 | Finds the opinion, slice choice unproven | C |
 | 3 | Pages can give orders | B3-1, B3-5 | Unit tests pass, not tried live | B |
-| 4 | Locked pages look empty | B4-1 | Unit tests pass, not tried live | D |
+| 4 | Locked pages look empty | B4-1 | Unit tests pass, not tried live | A |
 | 5 | Old pages win | A5-07, H-FV-01 | ACL found; law with amendments not built | C |
 | 6 | Spam looks like an answer | B6-1 | Unit test passes, not tried live | A |
 | 7 | Charts and tables get lost | A7-06 | Right filing, wrong table first | B |
-| 8 | Every lookup takes the slow road | None, so expect it in the final | HTTP first is built, not timed | D |
+| 8 | Every lookup takes the slow road | None, so expect it in the final | HTTP first is built, not timed | A |
 | 9 | Everyone gets the same results | B9-1, B9-2 | B9-2 works locally | A |
 | 10 | One answer needs many pages | H-MH-02 | Not tried | C |
 

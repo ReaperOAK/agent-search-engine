@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from urllib.parse import urljoin, urlsplit
 
+import httpcore
 import httpx
 from selectolax.lexbor import LexborHTMLParser as HTML
 
@@ -39,18 +40,27 @@ class Page:
             return self.body.decode("utf-8", "replace")
 
 
-async def check_host(url):
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise Blocked("Only HTTP(S) URLs are supported.")
-    if ALLOW_PRIVATE:
-        return
+async def public_ip(host):
     try:
-        infos = await asyncio.get_running_loop().getaddrinfo(parts.hostname, None, type=socket.SOCK_STREAM)
-    except socket.gaierror:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError):
         raise Blocked("Host does not resolve.")
-    if any(not ipaddress.ip_address(i[4][0].split("%")[0]).is_global for i in infos):
+    ips = [i[4][0] for i in infos]
+    if not ALLOW_PRIVATE and any(not ipaddress.ip_address(ip.split("%")[0]).is_global for ip in ips):
         raise Blocked("Private network addresses are not allowed.")
+    return next((ip for ip in ips if ":" not in ip), ips[0])
+
+
+class PublicOnly(httpcore.AnyIOBackend):
+    """Connect to the address that was checked, so DNS cannot change between the check and the connection."""
+
+    async def connect_tcp(self, host, *args, **kw):
+        return await super().connect_tcp(await public_ip(host), *args, **kw)
+
+
+def origin(url):
+    p = urlsplit(url)
+    return p.scheme, (p.hostname or "").lower(), p.port or {"http": 80, "https": 443}.get(p.scheme)
 
 
 def account_key(account):
@@ -60,8 +70,8 @@ def account_key(account):
 
 
 def account_applies(url, account):
-    """An account may only ever be sent to the host it was supplied for."""
-    return bool(account and account.get("login_url")) and urlsplit(url).netloc == urlsplit(account["login_url"]).netloc
+    """An account may only ever be sent to the origin it was supplied for."""
+    return bool(account and account.get("login_url")) and origin(url) == origin(account["login_url"])
 
 
 LOGIN_TEXT = re.compile(r"\b(sign|log) ?in (to|required|with|or)\b|\b(please|must|need to) (sign|log) ?in\b|\blogin required\b|\bmembers[- ]only\b", re.I)
@@ -89,6 +99,7 @@ class Fetcher:
         no_cookies = CookieJar(DefaultCookiePolicy(allowed_domains=[]))  # a shared jar would leak one account into the next
         self.client = httpx.AsyncClient(http2=True, cookies=no_cookies, timeout=15, headers={"User-Agent": UA, "Accept-Language": "en"},
                                         limits=httpx.Limits(max_connections=40))
+        self.client._transport._pool._network_backend = PublicOnly()
         self.cache, self.locks, self.sessions = {}, {}, {}
         self.pw = self.browser = None
         self.browser_lock = asyncio.Lock()
@@ -102,21 +113,24 @@ class Fetcher:
     async def request(self, method, url, account=None, **kw):
         """Follow redirects by hand so every hop is checked and credentials never leave their host."""
         for _ in range(8):
-            await check_host(url)
+            if origin(url)[0] not in ("http", "https") or not origin(url)[1]:
+                raise Blocked("Only HTTP(S) URLs are supported.")
             headers = dict(kw.get("headers") or {})
             if account_applies(url, account):
                 cookie = self.sessions.get(account_key(account)) or account.get("cookie")
                 if cookie:
                     headers["Cookie"] = cookie
-            async with self.client.stream(method, url, headers=headers, data=kw.get("data"), follow_redirects=False) as r:
+            async with self.client.stream(method, url, headers=headers, data=kw.get("data"), content=kw.get("content"), follow_redirects=False) as r:
                 if account_applies(url, account) and r.headers.get_list("set-cookie"):
                     jar = dict(p.split("=", 1) for p in re.split(r";\s*", headers.get("Cookie", "")) if "=" in p)
                     jar.update({c.name: c.value for c in r.cookies.jar})
                     self.sessions[account_key(account)] = "; ".join(f"{k}={v}" for k, v in jar.items())
                 if r.is_redirect:
-                    url = urljoin(url, r.headers["location"])
-                    if r.status_code in (301, 302, 303):
-                        method, kw = "GET", {k: v for k, v in kw.items() if k != "data"}
+                    target = urljoin(url, r.headers["location"])
+                    # a form or request body never follows a redirect to another origin
+                    if r.status_code in (301, 302, 303) or origin(target) != origin(url):
+                        method, kw = "GET", {k: v for k, v in kw.items() if k not in ("data", "content")}
+                    url = target
                     continue
                 body = bytearray()
                 async for chunk in r.aiter_bytes():
@@ -196,7 +210,7 @@ class Fetcher:
                 from playwright.async_api import async_playwright
                 self.pw = await async_playwright().start()
                 self.browser = await self.pw.chromium.launch()
-        ctx = await self.browser.new_context(user_agent=UA)
+        ctx = await self.browser.new_context(user_agent=UA, service_workers="block")
         try:
             if account_applies(page.url, account):
                 cookie = self.sessions.get(account_key(account)) or account.get("cookie") or ""
@@ -205,15 +219,20 @@ class Fetcher:
                     await ctx.add_cookies([{"name": k, "value": v, "url": page.url} for k, v in pairs])
 
             async def gate(route):
+                """Serve the browser through our own client, so every hop gets the same checks."""
+                q = route.request
+                if q.resource_type in ("image", "media", "font") or not q.url.startswith("http"):
+                    return await route.abort()
                 try:
-                    if route.request.resource_type in ("image", "media", "font"):
-                        raise Blocked
-                    await check_host(route.request.url)
-                    await route.continue_()
-                except Blocked:
+                    keep = {k: v for k, v in q.headers.items() if k not in ("host", "cookie", "accept-encoding", "content-length", "connection")}
+                    r = await self.request(q.method, q.url, account, headers=keep, content=q.post_data_buffer)
+                    drop = ("content-encoding", "content-length", "transfer-encoding", "set-cookie", "connection")
+                    await route.fulfill(status=r.status, body=r.body, headers={k: v for k, v in r.headers.items() if k.lower() not in drop})
+                except (Blocked, httpx.HTTPError):
                     await route.abort()
 
             await ctx.route("**/*", gate)
+            await ctx.route_web_socket("**/*", lambda ws: ws.close())
             tab = await ctx.new_page()
             r = await tab.goto(page.url, wait_until="domcontentloaded", timeout=9000)
             try:
@@ -227,9 +246,8 @@ class Fetcher:
 
     async def styles(self, page, account):
         """Same-host stylesheets, needed to see which text a person could not see."""
-        host = urlsplit(page.url).netloc
         urls = [urljoin(page.url, n.attributes.get("href") or "") for n in HTML(page.text).css("link[rel~=stylesheet][href]")]
-        urls = [u for u in urls if urlsplit(u).netloc == host][:3]
+        urls = [u for u in urls if origin(u) == origin(page.url)][:3]
 
         async def one(u):
             try:
