@@ -88,7 +88,7 @@ flowchart TD
 ### `/inspect` and `/open`
 
 1. **Fetch.** Plain HTTP first. We start a browser only if the page comes back as an empty JavaScript shell. A page that `/find` already read is not fetched again.
-   Public PDFs and the volume list of the ACL Anthology stay on disk for half a day, at most 40 files. Nothing behind a login is kept.
+   Public PDFs and the index files of the direct sources stay on disk for half a day, at most 1 GB. Nothing behind a login is kept.
 2. **Check access.** Detect login walls and "not found" pages that answer 200.
 3. **Clean.** Drop link trails and lists of contents. For a plain text cut into printed pages, such as an old standard, drop the page footers and join paragraphs over the page. Remove text a person could not see if it gives orders, and visible sentences that give orders to an AI. Keep attacks that are quoted, because an article about an attack is real content.
 4. **Slice.** Cut at headings. Keep tables whole, join split cells such as `$` and `5,409`, and keep the "in millions" note.

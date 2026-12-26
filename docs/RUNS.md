@@ -30,6 +30,7 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 | 16 | 27 Dec, 00:25 | 5ec1fd0 | 46 of 55 | 271 | A page that is the only source returns a brief piece; one page when its table settles the question | 9 failed: 9 `missing_fact` |
 | 17 | 27 Dec, 01:35 | b59c5b3 | 52 of 55 | 246 | Whole sentences, whole entries for a named setting, a second passage that covers what the first leaves open | 3 failed: 3 `missing_fact` |
 | 18 | 27 Dec, 02:27 | 9271b09 | 54 of 55 | 265 | Trails and contents lists dropped, a larger budget for standards than for cited cases, public PDFs kept for half a day | 1 failed: 1 `missing_fact` |
+| 19 | 27 Dec, 03:00 | aaba52d | 53 of 55 | 264 | Filings of companies that were bought or renamed, shorter pieces for cited cases | 2 failed: 2 `missing_fact` |
 
 ## What we learned
 
@@ -80,6 +81,8 @@ Two older tasks moved from `missing_fact` to `wrong_source` or `wrong_order`, so
 **Run 17.** Seven of the eight came back. In the last one, junk had taken the place of text: a trail of links, a list of contents, the header of a proposal. One task was newly lost, because the rule that prefers new information hurt searches with a role. It no longer applies there.
 
 **Run 18.** The best score so far: 54 tasks at a median of 265 tokens. The one failure is the AWS Lambda task. The proceedings site took up to 15 seconds to answer that night, so the engine now keeps public PDFs and that site's volume list on disk for half a day. Pages behind a login, pages the site marks as private and addresses with a query are never kept.
+
+**Run 19.** The proceedings task failed again. We had limited the kept documents to 40 files, other PDFs pushed the proceedings out, and the slow site did not answer in time. The limit is now 1 GB, and the index files of all direct sources are kept too. In our own checks the slowest `/find` fell from 17 to 11 seconds.
 
 **A second set of our own questions.** Before run 16 we wrote 56 more questions that no fix had seen. The engine answered 50 of them at the first try, against 42 for the first set. It now answers 54, after we learned to find filings of companies that were bought or renamed. The open ones are two products whose pages differ by role.
 

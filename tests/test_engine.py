@@ -521,7 +521,7 @@ class Saved:
     def __init__(self, pages):
         self.pages = pages
 
-    async def get(self, url, account=None, render=True):
+    async def get(self, url, account=None, render=True, listing=False):
         body = self.pages.get(url)
         url, body = body if isinstance(body, tuple) else (url, body)
         return fetch.Page(url, 200 if body else 404, "text/html", (body or "").encode())
@@ -648,7 +648,7 @@ def test_wrong_source_a_site_that_limits_requests_is_asked_for_one_address_per_r
     class Busy(Saved):
         left = 4
 
-        async def get(self, url, account=None, render=True):
+        async def get(self, url, account=None, render=True, listing=False):
             self.left -= "wordpress.org" in url
             return await super().get(url) if self.left >= 0 else fetch.Page(url, 429, "text/html", b"<title>429 Too Many Requests</title>")
 
@@ -786,7 +786,7 @@ def test_a_slow_official_page_stays_in_the_results_and_its_download_has_an_end(m
     ended = []
     class Slow:
         client = None
-        async def get(self, url, account=None, render=True):
+        async def get(self, url, account=None, render=True, listing=False):
             try:
                 await asyncio.sleep(30)
             finally:
@@ -1402,7 +1402,7 @@ def test_only_public_documents_may_be_kept(url, headers, status, yes):
 
 def test_the_kept_documents_never_grow_past_their_room(monkeypatch, tmp_path):
     monkeypatch.setattr(fetch, "KEPT", str(tmp_path))
-    monkeypatch.setattr(fetch, "ROOM", 3)
+    monkeypatch.setattr(fetch, "ROOM", 250)  # each file here is about 70 bytes
     for i in range(6):
         fetch.keep(f"https://a.test/{i}.pdf", fetch.Page(f"https://a.test/{i}.pdf", 200, "application/pdf", b"%PDF-1"))
     assert len(list(tmp_path.iterdir())) == 3

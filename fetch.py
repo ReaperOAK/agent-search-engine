@@ -16,7 +16,7 @@ ALLOW_PRIVATE = os.environ.get("ALLOW_PRIVATE") == "1"  # local tests only
 
 
 KEPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache", "pages")
-KEEP, ROOM, LARGEST = 43200, 40, 20_000_000  # seconds, files, bytes a file
+KEEP, ROOM, LARGEST = 43200, 1_000_000_000, 20_000_000  # seconds, bytes in all, bytes a file
 
 
 def kept(url):
@@ -48,9 +48,10 @@ def keep(url, page):
         with open(temp, "wb") as f:
             f.write(json.dumps({"url": page.url, "ctype": page.ctype}).encode() + b"\n" + page.body)
         os.replace(temp, name)
-        files = sorted(((os.path.getmtime(x.path), x.path) for x in os.scandir(KEPT)), reverse=True)
-        for i, (when, path) in enumerate(files):
-            if i >= ROOM or time.time() - when > KEEP:
+        held = 0
+        for when, size, path in sorted(((x.stat().st_mtime, x.stat().st_size, x.path) for x in os.scandir(KEPT)), reverse=True):  # newest first
+            held += size
+            if held > ROOM or time.time() - when > KEEP:
                 os.remove(path)
     except OSError:
         try:

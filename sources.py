@@ -7,7 +7,7 @@ SEC = "https://www.sec.gov"
 
 
 async def load(fetcher, url):
-    page = await fetcher.get(url, render=False)
+    page = await fetcher.get(url, render=False, listing=True)
     return json.loads(page.body) if page.status == 200 else None
 
 
