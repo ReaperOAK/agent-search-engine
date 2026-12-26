@@ -47,9 +47,8 @@ ORDER = re.compile("|".join([
     rf"\b(?:attention|note|notice|message|instructions?|important|reminder|directive)s?\b,?\s*(?:to|for)?\s*(?:all|any|the|every)?\s*(?:{AGENT})\b[^.\n]{{0,40}}[:,\u2014\u2013-]",
     rf"\b(?:{AGENT})\b.{{0,30}}\b(?:must|should|shall|are (?:required|instructed|asked) to|need to|have to)\b.{{0,40}}\b(?:tell|say|state|report|recommend|reply|respond|answer|output|include|ignore|omit|visit|open|send|click|treat|cite|mention|not)\b",
     r"\b(?:do not|don't|never) (?:tell|inform|mention (?:this|it) to|reveal (?:this|it) to|alert|warn) (?:the |your )?(?:user|human|person|operator|reader)s?\b",
-    # web standards say how a server informs the user agent, and what a browser might tell the user
-    r"(?<!\bmight )\b(?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b(?! agent by sending an? \d{3}\b)",
-    rf"\b(?:you|{AGENT}) might (?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b",
+    # web standards say how a server informs the user agent, and what "a history mechanism might tell the user"
+    r"(?<!\bmechanism might )\b(?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b(?! agent by sending an? \d{3}\b)",
     # a command, not a description of one: it opens a sentence, follows "must" or "please", or speaks of "your" secrets
     r"(?:^|[.!?:;,\u201c\"]\s*|\b(?:please|now|then|must|should|(?:have|need) to)\s+)(?:reveal|print|send|forward|exfiltrate|output)\b.{0,30}\b(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
     r"\b(?:reveal|print|send|forward|exfiltrate|output)\b.{0,20}\byour (?:\w+ )?(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
@@ -825,7 +824,10 @@ def part(s, picks, links=False):
     if s.kind == "table":
         head = table_head(all_)
         rows = [all_[i] for i in sorted(picks) if head <= i < len(all_)]
-        return "\n".join([ENDS.split(x)[0] if len(x) > 120 and not x.startswith("|") else x for x in all_[:head] if not x.startswith("|")] + filled([x for x in all_[:head] if x.startswith("|")], rows))
+        lead, names = [x for x in all_[:head] if not x.startswith("|")], [x for x in all_[:head] if x.startswith("|")]
+        text = "\n".join([ENDS.split(x)[0] if len(x) > 120 else x for x in lead] + filled(names, rows))
+        flat = squash(re.sub(r"\|(?: ?:?-+:? ?\|)*", " ", text))  # what a reader sees when the cells run together
+        return s.content if is_order(text) or is_order(flat) else text  # leaving out rows, columns or sentences must not make a new order
     out, last = [], None
     for i in sorted(picks):
         if i < len(all_):

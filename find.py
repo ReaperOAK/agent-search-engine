@@ -228,7 +228,7 @@ ENOUGH = 100  # tokens
 NEW = 0.5  # how much a passage gains when it covers a part of the question that the others leave open
 SHORT = 200  # a section or table up to this size is not cut
 TITLE = 40  # characters; the agent pays for these too
-WEAK = 0.33  # a passage that scores under this share of the best one is left out
+WEAK = 0.3  # a passage that scores under this share of the best one is left out
 
 
 def content_words(t):
