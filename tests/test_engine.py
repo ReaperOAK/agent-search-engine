@@ -515,13 +515,14 @@ def test_a_plain_word_is_not_the_name_of_a_site():
 
 
 class Saved:
-    """A fetcher that serves saved pages, so these tests need no network."""
+    """A fetcher that serves saved pages, so these tests need no network. A pair is the address a redirect ends at and its page."""
 
     def __init__(self, pages):
         self.pages = pages
 
     async def get(self, url, account=None, render=True):
         body = self.pages.get(url)
+        url, body = body if isinstance(body, tuple) else (url, body)
         return fetch.Page(url, 200 if body else 404, "text/html", (body or "").encode())
 
 
@@ -545,9 +546,9 @@ def test_a_python_proposal_is_found_by_what_it_is_about():
 
 
 def ask_releases(label, name, series, pages, aliases=()):
-    """Ask the releases source with a saved product list, saved lifecycle data and the announcement pages that exist."""
+    """Ask the releases source with a saved product list, saved lifecycle data and the announcement pages that exist, with their text if it matters."""
     listed = [{"name": name, "label": label, "aliases": list(aliases)}, {"name": "aspnet", "label": "ASP.NET", "aliases": []}]
-    saved = Saved({sources.EOL: json.dumps({"result": listed}), f"{sources.EOL}{name}/": json.dumps({"result": {"releases": series}})} | dict.fromkeys(pages, "<title>Notes</title>"))
+    saved = Saved({sources.EOL: json.dumps({"result": listed}), f"{sources.EOL}{name}/": json.dumps({"result": {"releases": series}})} | (pages if isinstance(pages, dict) else dict.fromkeys(pages, "<title>Notes</title>")))
     return lambda q: [r["url"] for r in asyncio.run(sources.releases(saved, q))]
 
 
@@ -630,6 +631,98 @@ def test_wrong_source_typescript_series_come_from_its_published_versions():
     assert ask("newest TypeScript release as of February 20 2025") == [blog("5-7"), blog("5-6")]  # a beta is not a release
     assert ask("newest TypeScript 4.x release as of March 1 2025") == ask("TypeScript 4.9 release announcement") == [blog("4-9")]
     assert found("TypeScript 5.6 release announcement")[0]["date"] == "2024-09-09"  # the first release of the series, not a later fix
+
+
+def test_wrong_source_a_version_written_with_dashes_in_the_address():
+    row = lambda v, day, last, link: {"name": v, "releaseDate": day, "isLts": v == "6.4", "ltsFrom": None, "latest": {"name": last, "link": link(last.replace(".", "-"))}}
+    post = "https://symfony.com/blog/symfony-{}-released".format
+    series = [row("7.2", "2024-11-29", "7.2.9", post), row("7.1", "2024-05-31", "7.1.11", post), row("7.0", "2023-11-29", "7.0.10", post), row("6.4", "2023-11-29", "6.4.53", post)]
+    ask = ask_releases("Symfony", "symfony", series, map(post, ("7-2-0", "7-1-0", "7-0-0", "6-4-0", "7-2-9", "7-1-11")))
+    assert ask("newest Symfony stable release as of March 1 2025 official release announcement") == [post("7-2-0"), post("7-1-0")]
+    assert ask("previous to newest Symfony release as of May 1 2024") == [post("6-4-0"), post("7-0-0")]
+    assert ask("newest Symfony LTS release as of March 1 2025") == [post("6-4-0")]
+
+
+def test_wrong_source_a_site_that_limits_requests_is_asked_for_one_address_per_release():
+    class Busy(Saved):
+        left = 4
+
+        async def get(self, url, account=None, render=True):
+            self.left -= "wordpress.org" in url
+            return await super().get(url) if self.left >= 0 else fetch.Page(url, 429, "text/html", b"<title>429 Too Many Requests</title>")
+
+    page = "https://wordpress.org/documentation/wordpress-version/version-{}/".format
+    row = lambda v, day, last: {"name": v, "releaseDate": day, "isLts": False, "ltsFrom": None, "latest": {"name": last, "link": page(last.replace(".", "-"))}}
+    series = [row("6.7", "2024-11-12", "6.7"), row("6.6", "2024-07-16", "6.6.12"), row("6.5", "2024-04-02", "6.5.15"), row("6.4", "2023-11-07", "6.4.15")]
+    listed = {sources.EOL: json.dumps({"result": [{"name": "wordpress", "label": "WordPress", "aliases": []}]}), sources.EOL + "wordpress/": json.dumps({"result": {"releases": series}})}
+    ask = lambda q: [r["url"] for r in asyncio.run(sources.releases(Busy(listed | dict.fromkeys(map(page, ("6-7", "6-6", "6-5", "6-4", "6-6-12", "6-5-15")), "<title>Notes</title>")), q))]
+    assert ask("newest WordPress stable release as of March 1 2025") == [page("6-7"), page("6-6")]
+    assert ask("previous to newest WordPress release as of June 1 2024") == [page("6-4"), page("6-5")]
+
+
+def test_stale_value_mysql_notes_of_a_later_patch_or_an_early_preview_are_not_the_release():
+    notes = "https://dev.mysql.com/doc/relnotes/mysql/{}/en/news-{}.html".format
+    row = lambda v, day, last, lts=False: {"name": v, "releaseDate": day, "isLts": lts, "ltsFrom": None, "latest": {"name": last, "link": notes(v, last.replace(".", "-"))}}
+    series = [row("9.2", "2025-01-21", "9.2.2"), row("9.1", "2024-10-15", "9.1.2"), row("8.4", "2024-04-30", "8.4.13", True), row("8.3", "2024-01-16", "8.3.0"), row("8.0", "2018-04-19", "8.0.46", True)]
+    title = "<title>MySQL :: Changes in MySQL {}</title>".format
+    preview = title("8.0.0 (2016-09-12, Development Milestone)") + '<a href="news-8-0-12.html">Changes in MySQL 8.0.12 (2018-07-27)</a><a href="news-8-0-11.html">\nChanges in MySQL 8.0.11 (2018-04-19)</a>'
+    pages = {notes("9.2", "9-2-0"): (notes("9.7", "9-2-0"), title("9.2.0 (2025-01-21)")), notes("9.1", "9-1-0"): (notes("9.7", "9-1-0"), title("9.1.0 (2024-10-15)")),
+             notes("8.4", "8-4-0"): title("8.4.0 (2024-04-30)"), notes("8.4", "8-4-13"): title("8.4.13 (2026-09-30)"), notes("8.3", "8-3-0"): (notes("8.4", "8-3-0"), title("8.3.0 (2024-01-16)")),
+             notes("8.0", "8-0-0"): preview, notes("8.0", "8-0-11"): title("8.0.11 (2018-04-19)"), notes("8.0", "8-0-46"): title("8.0.46 (2026-04-21)")}
+    ask = ask_releases("MySQL", "mysql", series, pages)
+    assert ask("newest MySQL stable release as of March 1 2025") == [notes("9.7", "9-2-0"), notes("9.7", "9-1-0")]
+    assert ask("previous to newest MySQL release as of June 1 2024") == [notes("8.4", "8-3-0"), notes("8.4", "8-4-0")]
+    assert ask("newest MySQL LTS release as of March 1 2025") == [notes("8.4", "8-4-0"), notes("8.0", "8-0-11")]
+
+
+def test_wrong_source_an_old_address_that_now_leads_to_an_index():
+    news, old = "https://www.debian.org/News/{}".format, "https://chronicles.debian.org/www/News/{}".format
+    row = lambda v, day: {"name": v, "releaseDate": day, "isLts": False, "ltsFrom": None, "latest": {"name": f"{v}.8", "link": news("2026/20261121")}}
+    title = "<title>Debian -- News -- Debian {} released</title>".format
+    index = (old("2021/"), "<title>Debian -- News from 2021</title><a>Updated Debian 11: 11.2 released</a>")
+    pages = {news("2025/20250809"): title(13), news("2023/20230610"): title(12), news("2021/20210814"): index, news("2021/20210815"): index, news("2021/20210813"): index,
+             old("2021/20210814"): title(11), old("2021/20210815"): "<title>Debian Edu Bullseye</title>", news("2026/20261121"): "<title>Updated Debian 13: 13.8 released</title>"}
+    ask = ask_releases("Debian", "debian", [row("13", "2025-08-09"), row("12", "2023-06-10"), row("11", "2021-08-14")], pages)
+    assert ask("newest Debian stable release as of March 1 2025") == [news("2023/20230610"), old("2021/20210814")]
+    assert ask("previous to newest Debian release as of June 1 2024") == [old("2021/20210814"), news("2023/20230610")]
+    assert ask("newest Debian stable release as of September 1 2025") == [news("2025/20250809"), news("2023/20230610")]
+
+
+def test_wrong_source_ubuntu_is_announced_under_its_code_name():
+    post, notes = "https://ubuntu.com/blog/{}".format, "https://documentation.ubuntu.com/release-notes/{}/".format
+    row = lambda v, day, code, lts=False: {"name": v, "releaseDate": day, "isLts": lts, "ltsFrom": None, "codename": code, "latest": {"name": v, "link": f"https://wiki.ubuntu.com/{code.replace(' ', '')}/ReleaseNotes/"}}
+    series = [row("26.04", "2026-04-23", "Resolute Raccoon", True), row("24.10", "2024-10-10", "Oracular Oriole"), row("24.04", "2024-04-25", "Noble Numbat", True), row("23.10", "2023-10-12", "Mantic Minotaur"),
+              row("22.04", "2022-04-21", "Jammy Jellyfish", True), row("20.04", "2020-04-23", "Focal Fossa", True)]
+    new, oracular, noble, mantic = (post(f"canonical-releases-ubuntu-{x}") for x in ("26-04-lts-resolute-raccoon", "24-10-oracular-oriole", "24-04-noble-numbat", "23-10-mantic-minotaur"))
+    jammy = post("ubuntu-22-04-lts-released")
+    pages = dict.fromkeys([new, oracular, noble, mantic, jammy, *map(notes, ("24.10", "24.04", "23.10", "22.04", "20.04"))], "<title>Notes</title>")
+    ask = ask_releases("Ubuntu", "ubuntu", series, pages)
+    assert ask("newest Ubuntu LTS release as of March 1 2025 official release notes") == [noble, jammy]
+    assert ask("newest Ubuntu LTS release as of March 1 2024 official release notes") == [jammy, notes("20.04")]  # no post under a known address: the notes for the whole series
+    assert ask("previous to newest Ubuntu release as of June 1 2024") == [mantic, noble]
+    assert ask("newest Ubuntu release as of March 1 2025") == [oracular, noble]
+    assert ask("newest Ubuntu LTS release as of May 1 2026") == [new, noble]
+    listed = {sources.EOL: json.dumps({"result": [{"name": "ubuntu", "label": "Ubuntu", "aliases": []}]}), sources.EOL + "ubuntu/": json.dumps({"result": {"releases": series}})}
+    first, whole = asyncio.run(sources.releases(Saved(listed | pages), "newest Ubuntu LTS release as of March 1 2024"))
+    assert first["title"] == "Ubuntu 22.04 first release" and whole["title"] == "Ubuntu 20.04 release notes" and "first release" not in whole["why"]
+
+
+def test_wrong_source_swift_and_redis_lead_to_the_first_release_of_the_series():
+    post = "https://www.swift.org/blog/{}/".format
+    listed = [{"name": v, "date": day} for v, day in (("5.9", "2023-09-18"), ("5.9.2", "2023-12-11"), ("5.10", "2024-03-05"), ("5.10.1", "2024-06-05"), ("6.0", "2024-09-16"), ("6.0.3", "2024-12-11"), ("6.1", "2025-03-31"), ("6.4.0", "2026-09-14"))]
+    pages = {post(f"swift-{v}-released"): f"<title>Swift {v} Released</title>" for v in ("5.9", "5.10", "6.1", "6.4")} | {post("announcing-swift-6"): "<title>Announcing Swift 6</title>"}
+    saved = Saved({sources.EOL: json.dumps({"result": []}), "https://www.swift.org/api/v1/install/releases.json": json.dumps(listed)} | pages)
+    found = lambda q: asyncio.run(sources.releases(saved, q))
+    ask = lambda q: [r["url"] for r in found(q)]
+    assert ask("newest Swift stable release as of March 1 2025") == [post("announcing-swift-6"), post("swift-5.10-released")]
+    assert ask("previous to newest Swift release as of June 1 2024") == [post("swift-5.9-released"), post("swift-5.10-released")]
+    assert ask("newest Swift release as of October 1 2026")[0] == post("swift-6.4-released")  # the list began to write the third number
+    assert found("Swift 5.10 release announcement")[0]["date"] == "2024-03-05"
+    notes = "https://raw.githubusercontent.com/redis/redis/{}/00-RELEASENOTES".format
+    row = lambda v, day: {"name": v, "releaseDate": day, "isLts": False, "ltsFrom": None, "latest": {"name": f"{v}.17", "link": notes(v)}}
+    ask = ask_releases("Redis", "redis", [row("7.4", "2024-07-29"), row("7.2", "2023-08-15"), row("7.0", "2022-04-27")], map(notes, ("7.4", "7.2", "7.0", "7.4.0", "7.2.0", "7.0.0")))
+    assert ask("newest Redis stable release as of March 1 2025") == [notes("7.4.0"), notes("7.2.0")]  # the file of the whole series begins with its latest patch
+    assert ask("previous to newest Redis release as of June 1 2024") == [notes("7.0.0"), notes("7.2.0")]
 
 
 def test_a_laureate_is_found_by_birthplace_and_an_organization_is_not_born(monkeypatch):

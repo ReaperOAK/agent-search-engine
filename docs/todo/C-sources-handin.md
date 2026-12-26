@@ -22,6 +22,12 @@ The final may ask about other products. These return nothing today:
 - [x] "PHP 8.4 initial release announcement": PHP now has two address templates, because 8.4 exists only at `/releases/8.4/en.php`
 - [x] .NET (blog post, or the notes on GitHub) and Laravel (one official page for each series)
 - [x] Java (the OpenJDK tag for general availability), Angular 19 and later (the project changed how it writes its tags) and TypeScript (series from npm, the announcement from Microsoft's blog)
+- [x] Swift, MySQL, Redis, Ubuntu, Debian, WordPress and Symfony. MySQL used to lead to the notes of its latest patch under the date of the first release. An address that answers 200 now counts only if its title or final address names the version
+- [ ] Ubuntu 20.04 and other releases with a one-off post address lead to the release notes of the whole series, which do not state the day of the release
+- [ ] MySQL 5.7 and older return nothing: the day in the lifecycle data is not the day in MySQL's own notes
+- [ ] Redis: the notes also list the release candidates, and the first passage may show one of those with its date (passage choice is in `find.py`, for A)
+- [ ] "Swift" is also a name: "Taylor Swift newest release" leads to the language
+- [ ] A 429 answer stays in the fetcher's cache, so a page we were refused once stays refused (`fetch.py`, for A)
 - [ ] Java 8, 9 and 10 return nothing: OpenJDK has no such tag for them, and openjdk.org and oracle.com/java answer our fetcher with 403
 - [ ] Vue works by hand but has no test
 - [ ] For each product, test the newest and the one before it, on two different dates
