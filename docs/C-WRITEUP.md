@@ -54,6 +54,8 @@ What did not work: the workflow said an address that answers 200 is good, but on
 | 16 | 46 of 55 | 271 |
 | 17 | 52 of 55 | 246 |
 | 18 | 54 of 55 | 265 |
+| 19 | 53 of 55 | 264 |
+| 20 | 54 of 55 | 265 |
 
 These are practice runs. The final score goes here after the final run. [RUNS.md](RUNS.md) lists what failed each time and why.
 

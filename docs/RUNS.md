@@ -31,6 +31,7 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 | 17 | 27 Dec, 01:35 | b59c5b3 | 52 of 55 | 246 | Whole sentences, whole entries for a named setting, a second passage that covers what the first leaves open | 3 failed: 3 `missing_fact` |
 | 18 | 27 Dec, 02:27 | 9271b09 | 54 of 55 | 265 | Trails and contents lists dropped, a larger budget for standards than for cited cases, public PDFs kept for half a day | 1 failed: 1 `missing_fact` |
 | 19 | 27 Dec, 03:00 | aaba52d | 53 of 55 | 264 | Filings of companies that were bought or renamed, shorter pieces for cited cases | 2 failed: 2 `missing_fact` |
+| 20 | 27 Dec, 03:12 | 37d0ed6 | 54 of 55 | 265 | Index files of the direct sources kept for half a day | 1 failed: 1 `missing_fact` |
 
 ## What we learned
 
