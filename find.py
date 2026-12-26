@@ -505,6 +505,7 @@ def role_terms(role):
 
 RESULTS = 3  # the agent pays for every result it reads
 TABULAR = re.compile(r"\b(?:tables?|rows?|rank(?:ings?|ed)?|standings|census|registry)\b", re.I)  # one matching row settles these, so fewer pages do
+READ, LAST_CALL = 5, 20  # seconds we wait for one page, and seconds a slow official page may keep loading after that
 PATIENCE = 11  # seconds for searching and reading; ranking comes on top
 
 
@@ -635,9 +636,9 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if r.get("primary"):
             return
         try:
-            job = asyncio.ensure_future(fetcher.get(r["url"], account, render=site))
+            job = asyncio.ensure_future(asyncio.wait_for(fetcher.get(r["url"], account, render=site), LAST_CALL))
             job.add_done_callback(lambda j: j.cancelled() or j.exception())
-            page = await asyncio.wait_for(asyncio.shield(job) if r.get("own") else job, 9 if site else 5)  # the agent will want a slow official page next: let it arrive
+            page = await asyncio.wait_for(asyncio.shield(job) if r.get("own") else job, 9 if site else READ)  # the agent will want a slow official page next: let it arrive
         except (asyncio.TimeoutError, httpx.TimeoutException):
             r["slow"] = True
             return

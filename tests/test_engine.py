@@ -567,6 +567,34 @@ def test_the_sentence_that_answers_is_told_from_one_that_mentions(query, answer,
     assert first.search(answer) and not first.search(near_miss)
 
 
+def test_a_slow_official_page_stays_in_the_results_and_its_download_has_an_end(monkeypatch):
+    ended = []
+    class Slow:
+        client = None
+        async def get(self, url, account=None, render=True):
+            try:
+                await asyncio.sleep(30)
+            finally:
+                ended.append(url)
+    async def search(client, query, days=None, n=8, domains=(), depth="advanced"):
+        return [{"url": f"https://{h}.test/", "title": "Tower Road", "date": None, "text": "Tower Road opened in 1931.", "base": 0.5} for h in ("copycat", "towerroad")]
+    async def own(fetcher, query, days):
+        return [r | {"own": "Tower Road"} for r in (await search(None, query))[1:]]
+    monkeypatch.setattr(finder, "tavily", search)
+    monkeypatch.setattr(finder, "official", own)
+    monkeypatch.setattr(finder.sources, "CONNECTORS", ())
+    monkeypatch.setattr(finder, "READ", 0.05)
+    monkeypatch.setattr(finder, "LAST_CALL", 0.3)
+    async def go():
+        got = await finder.find(Slow(), "Tower Road opening year")
+        before = list(ended)
+        await asyncio.sleep(0.5)
+        return got, before
+    got, before = asyncio.run(go())
+    assert got[0]["url"] == "https://towerroad.test/"
+    assert "https://towerroad.test/" not in before and "https://towerroad.test/" in ended
+
+
 def test_copies_of_one_page_take_one_place():
     words = {tuple(f"w{i + j}" for j in range(5)) for i in range(100)}
     found = [{"url": u, "grams": g} for u, g in (
