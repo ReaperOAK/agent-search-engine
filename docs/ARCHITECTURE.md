@@ -68,7 +68,7 @@ flowchart TD
 
 ### `/find`
 
-1. Search in parallel: Tavily, Wikipedia through Tavily, and the direct sources (SEC filings, case law, ACL Anthology, software releases). If the query names a thing, such as "Tower Bridge", also try the encyclopedia page with that title. If the request has `source.search_url`, use only that site's search.
+1. Search in parallel: Tavily, Wikipedia through Tavily, and the direct sources (SEC filings, case law, ACL Anthology, software releases, RFCs, Python proposals, IANA registries, Nobel laureates). When a direct source has the page, third-party copies are left out. If the query names a thing, such as "Tower Bridge", also try the encyclopedia page with that title. If the request has `source.search_url`, use only that site's search.
 2. Open each candidate and read it, because spam is good at titles and snippets.
 3. Stop reading after 11 seconds in total. A page that is not ready by then is ranked by its search snippet.
 4. Score each page. Relevance is the base. Then we add or subtract:
@@ -102,7 +102,7 @@ flowchart TD
 | `fetch.py` | HTTP, browser, logins, protection against private addresses | A |
 | `find.py` | Search and page ranking, roles, spam and age signals, best passages | A. C may add patterns to `ASKS` |
 | `extract.py` | Cleaning, slices, tables, charts, PDFs, dates | B, except `# parts of a slice`, which is A's |
-| `sources.py` | SEC filings, US case law, ACL Anthology, software releases | C |
+| `sources.py` | SEC filings, US case law, ACL Anthology, software releases, standards, registries, Nobel laureates | C |
 | `ask.py` | Try queries by hand | Everyone |
 | `tests/` | Local eval. Each test names the grader's failure reason it covers | Everyone |
 

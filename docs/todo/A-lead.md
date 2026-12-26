@@ -8,12 +8,12 @@
 ## Done
 
 - [x] All three endpoints, logins, two role tasks, repo and team set up
-- [x] Practice runs 1 and 2. See [RUNS.md](../RUNS.md)
+- [x] Practice runs 1 to 5. See [RUNS.md](../RUNS.md)
 - [x] The best passages of a page are the first slice
 - [x] Official sites and the subject's own article rank first
 - [x] Parsing in worker processes, one parse per page, a deadline inside `/find`
 - [x] Three results and a short outline, because the grader reads no more than that
-- [x] Three rounds of security review fixes
+- [x] Four rounds of security review fixes
 
 ## 1. Practice runs until the score is stable
 
@@ -24,7 +24,7 @@
 ## 2. Fewer tokens
 
 - [ ] Bring the median under 1,000 without losing a solved task. The next lever is the slice size, `FOCUS` in `find.py`. Locally, 300 costs two first places and 220 loses a task
-- [ ] Return fewer results when a direct source already settles the question
+- [x] Return fewer results when a direct source already settles the question
 
 ## 3. Questions we have not seen
 
