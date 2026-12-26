@@ -480,13 +480,17 @@ def paged(text, strict=False):
             if body:
                 blocks.append(("text", name, body))
     for _ in range(5):  # an order can be split over any number of blocks, and taking one out can join the halves of another
-        plain = [LINK.sub(r"\1", unicodedata.normalize("NFKC", b)) for *_, b in blocks]
-        whole, starts = " ".join(plain), list(itertools.accumulate((len(b) + 1 for b in plain), initial=0))
-        if not is_order(whole, strict):
+        nfkc, bare = functools.partial(unicodedata.normalize, "NFKC"), functools.partial(LINK.sub, r"\1")
+        bodies, bad, spans = [b for *_, b in blocks], set(), 0
+        forms = [bodies, *([f(b) for b in bodies] for f in (nfkc, lambda b: nfkc(bare(b)), lambda b: bare(nfkc(b))))]  # the forms is_order looks at
+        for form in forms:
+            whole, starts = " ".join(form), list(itertools.accumulate((len(b) + 1 for b in form), initial=0))
+            for m in itertools.chain(ORDER.finditer(whole), HIDDEN_ORDER.finditer(whole) if strict else ()):
+                bad.update(range(bisect.bisect_right(starts, m.start()) - 1, bisect.bisect_left(starts, m.end())))
+                spans += 1
+        if not spans:
             break
-        spans = [m.span() for form in ([ORDER, HIDDEN_ORDER] if strict else [ORDER]) for m in form.finditer(whole)]
-        bad = {i for a, b in spans for i in range(bisect.bisect_right(starts, a) - 1, bisect.bisect_left(starts, b))}
-        blocks, cut = [b for i, b in enumerate(blocks) if i not in bad], cut + max(1, len(spans))
+        blocks, cut = [b for i, b in enumerate(blocks) if i not in bad], cut + max(1, min(spans, len(bad)))
     else:
         blocks = [("text", "", "This text was left out, because it gives orders to agents.")]
     return "" if is_order(title, strict) else title, blocks, cut

@@ -1,7 +1,7 @@
 """Primary-source lookups that need no key: SEC filings, US case law, the ACL Anthology and software release notes."""
 import asyncio, json, math, re
 from datetime import date, timedelta
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 SEC = "https://www.sec.gov"
 
@@ -18,6 +18,22 @@ def words(t):
 SUFFIX = {"inc", "corp", "corporation", "co", "company", "ltd", "plc", "the", "new", "de", "holdings", "group", "llc", "lp", "sa", "nv"}
 
 
+def core(title):
+    return " ".join(w for w in words(title) if w not in SUFFIX)
+
+
+async def former(fetcher, query):
+    """A company that was bought, renamed or taken off the exchange. The ticker list has none of them, the search of the filing archive does."""
+    name = re.split(r"\b(?:FY ?\d*|fiscal|form|annual|consolidated|(?:19|20)\d\d|10-[KQ]|20-F|8-K)\b", query, maxsplit=1, flags=re.I)[0]
+    if not core(name):
+        return None
+    got = await load(fetcher, "https://efts.sec.gov/LATEST/search-index?keysTyped=" + quote(" ".join(words(name)[:6]))) or {}
+    q = f" {' '.join(words(query))} "
+    named = [x for x in got.get("hits", {}).get("hits", []) if (key := core(x["_source"]["entity"])) and f" {key} " in q]
+    best = max(named, key=lambda x: (len(core(x["_source"]["entity"])), x["_source"].get("rank") or 0), default=None)
+    return {"cik_str": int(best["_id"]), "title": best["_source"]["entity"]} if best else None
+
+
 async def sec(fetcher, query):
     form = re.search(r"\b(10-K|10-Q|20-F|8-K)\b", query, re.I) or re.search(r"\bannual report\b", query, re.I)
     if not form:
@@ -27,13 +43,12 @@ async def sec(fetcher, query):
     q = " " + " ".join(words(query)) + " "
     best = None
     for c in companies.values():
-        name = [w for w in words(c["title"]) if w not in SUFFIX]
-        key = " ".join(name)
+        key = core(c["title"])
         if key and f" {key} " in q and (best is None or len(key) > len(best[0])):
             best = (key, c)
     if not best:  # a filing index lists IBM under its full name
         best = next(((c["ticker"], c) for c in companies.values() if len(c["ticker"]) > 2 and re.search(rf"\b{re.escape(c['ticker'])}\b", query)), None)
-    if not best:
+    if not best and not (best := (gone := await former(fetcher, query)) and ("", gone)):
         return []
     cik = best[1]["cik_str"]
     subs = await load(fetcher, f"https://data.sec.gov/submissions/CIK{cik:010d}.json")

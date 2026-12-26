@@ -126,7 +126,7 @@ def named_in(query, s):
     """The query names this table by its title, such as "Consolidated Balance Sheets"."""
     plain = lambda t: " ".join(re.findall(r"[a-z]+", t.lower()))
     title = plain(s.title)
-    return s.kind == "table" and " " in title and f" {title} " in f" {plain(query)} "
+    return s.kind == "table" and len(re.findall(r"[a-z]{3,}", title)) > 1 and f" {title} " in f" {plain(query)} "
 
 
 COURT_RULING = re.compile(
