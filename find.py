@@ -1,9 +1,9 @@
 """Find: gather candidates, read them, then rank by relevance, role, first-hand evidence and age."""
-import asyncio, hashlib, json, math, os, re, threading, time
+import asyncio, hashlib, html, json, math, os, re, threading, time
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from datetime import date
-from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 import bm25s
 import httpx
@@ -572,6 +572,27 @@ async def gather_web(fetcher, query, role, hint, days):
     return people + [r for r in found.values() if not (r.get("person") or "titled" in r)][:15]
 
 
+def own_address(page):
+    """The address a page gives for itself, if it is a plain one on the same site. The page wrote it, so it is checked like any other text."""
+    here = urlsplit(page.url)
+    kept = urlunsplit(here._replace(fragment=""))
+    if sources.OPEN_TO_ALL.search(page.url) or SHARED_HOSTS.search(here.hostname or ""):
+        return kept  # many authors share this site: one must not pass for another
+    tag = next((t for t in re.findall(r"<link\b[^<>]{1,2000}>", page.text[:100000]) if 'rel="canonical"' in t), "")
+    m = re.search(r'\bhref="(https?://[A-Za-z0-9.:-]+(?:/[\w.~!$&\'()*+,;=:@%/?-]*)?)"', tag)
+    if not m or len(m[1]) > 500:
+        return kept
+    try:
+        there = urlsplit(html.unescape(m[1]))
+        same = there.netloc.lower() == here.netloc.lower() and (there.scheme == here.scheme or there.scheme == "https")
+    except ValueError:
+        return kept
+    said = urlunsplit(there._replace(path=quote(there.path, safe="/%~!$&'()*+,;=:@"), query=quote(there.query, safe="%~!$'()*+,;=:@/?&"), fragment=""))
+    if not same or sources.OPEN_TO_ALL.search(said) or extract.is_order(re.sub(r"[-_/+.=&?]+|%20", " ", unquote(said))):
+        return kept
+    return said
+
+
 def same_name(doc, query):
     """The page a list of people with one name points to for this query."""
     if not re.search(r"\bmay refer to\b|\bcan refer to\b", doc.text[:3000]):
@@ -603,16 +624,14 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
             r["status"] = 599
             return
         r["status"], r["final"] = page.status, page.url
-        tag = next((t for t in re.findall(r"<link\b[^<>]{1,2000}>", page.text[:100000]) if 'rel="canonical"' in t), "")
-        if (m := re.search(r'\bhref="(https?://[^"]+)"', tag)) and urlsplit(m[1]).hostname == urlsplit(page.url).hostname:
-            r["final"] = m[1]
+        r["final"] = own_address(page)
         if page.status != 200 or "html" not in page.ctype or len(page.body) > 3_000_000:
             return
         if is_login_wall(page):
             r["wall"] = True
             return
         if not site and (urlsplit(r["final"]).path.strip("/") or not urlsplit(r["url"]).path.strip("/")):
-            r["asked"], r["url"] = r["url"], r["final"].split("#")[0]  # the page's own name for itself: old and campaign addresses lead to the same page
+            r["asked"], r["url"] = r["url"], r["final"]  # the page's own name for itself: old and campaign addresses lead to the same page
         doc = await read(page)
         if r.get("person") and not r.get("moved") and (m := same_name(doc, query)):
             r.update(url=m[1], moved=True)
