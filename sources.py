@@ -153,7 +153,7 @@ async def releases(fetcher, query):
     asked = re.search(rf"\b(?:as of|on|at|by|before) {DATE}", query)
     day = asked and iso(asked[1]) or date.today().isoformat()
     line = re.search(r"\b(\d+)\.x\b", query)
-    undated = re.sub(DATE, " ", query)  # the 1 in "March 1 2025" is not version 1
+    undated = re.sub(DATE, " ", query)  # a day of the month is not a version
     exact = {r["name"] for r in series if re.search(rf"(?<![\d.]){re.escape(r['name'])}(?:\.0)*(?![\d]|\.\d)", undated)}
     # isLts tells how things are today, so the day long-term support began decides when it is known
     lts_from = lambda r: r.get("ltsFrom") or (r["releaseDate"] if r.get("isLts") else "9")
