@@ -170,12 +170,14 @@ def rank_slices(query, slices, keep=200, deep=12):
 
 
 # ---------- the best few lines of a page ----------
-# what a question asks for, and how a sentence that answers it reads
+# what a question asks for, and how a sentence that answers it reads; a second line for the same question counts only when the first finds nothing
 NUMBER = r"(?<![\d.,])\d[\d.,]{0,20}"  # starts only where a number starts, and ends soon: pages can hold very long runs of digits
 ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bbirth|\bborn\b", r"\bborn\b[^.]{0,60}\b1\d{3}\b|\([^()]{0,160}\b1\d{3} ?[-\u2013] ?[^()]{0,24}\b[12]\d{3}\)|\bbirth\b[^.]{0,40}\b1\d{3}\b"),
     (r"\bnamesake|\bnamed? (?:for|after|is|to)\b|\borigin of name", r"\bnamed\b[^.]{0,30}\b(?:for|after|in honou?r)\b|\bhono(?:u)?rs?\b"),
     (r"\bfound(?:ed|ing)|\bestablished", r"\b(?:founded|established)\b[^.]{0,60}\b1\d{3}\b"),
+    (r"\bopen(?:ed|ing|s)?\b", r"\| Opened \|[^|]{0,60}\b(?:1[89]|20)\d\d\b"),
+    (r"\bopen(?:ed|ing|s)?\b", r"\bopened (?:to|in|on)\b[^.]{0,60}\b(?:1[89]|20)\d\d\b"),
     (r"\bopen(?:ed|ing|s)?\b", r"\b(?:open(?:ed|ing|s)?|inaugurat\w+)\b[^.]{0,80}\b(?:1[89]|20)\d\d\b|\b(?:1[89]|20)\d\d\b[^.]{0,60}\bopen(?:ed|ing|s)?\b"),
     (r"\blaunch", r"\blaunch\w*\b[^.]{0,80}\b(?:19|20)\d\d\b"),
     (r"\bdedicat", r"\bdedicat\w+\b[^.]{0,80}\b(?:1[89]|20)\d\d\b"),
@@ -193,7 +195,7 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bversions?\b", r"\b(?:since|starting with|starting from|as of|from|in)\b[^.\n]{0,30}\b\d+\.\d+\b"),
     (r"\bpatch(?:es|ing)?\b|\bvulnerabilit", r"\bpatch\w*\b[^.]{0,120}\b\d+ (?:hours?|days?)\b"),
     (r"\bisolat", r"\bisolat\w+[^.]{0,120}\b(?:process|memory|tenants?|customers?|other|each|separate)\b"),
-    (r"\bisolat", r"\b(?:boundar\w{1,4}|sandbox\w{0,5}|isolat\w{1,4})\b[^.]{0,80}\b(?:virtual machines?|hypervisor|micro-?vms?|isolates?|processes)\b"),
+    (r"\bisolat|\bboundar", r"\b(?:boundar\w{1,4}|sandbox\w{0,5}|isolat\w{1,4})\b[^.]{0,80}\b(?:virtual machines?|hypervisor|micro-?vms?|isolates?|processes)\b"),
     (r"\bholdings?\b|\bheld\b", r"\b(?:we|court) (?:now |therefore |also )?(?:hold|conclude|held|concluded|reaffirm)\b"),
     (r"\baccepted\b|\bacceptance\b", r"\baccept\w+\b[^.]{0,120}(?<![\d,])\d[\d,]{2,20}\b|(?<![\d,])\d[\d,]{2,20}\b[^.]{0,120}\baccept\w+"),
 ]]
@@ -323,8 +325,11 @@ def focus(query, doc, ranked, role=False):
     sem = rerank(short, [texts[i] for i in top])
     score = {i: r + base[i] for i, r in zip(top, sem)}
     order = sorted(top, key=lambda i: -score[i])
-    must = [next((i for i in order if a.search(units[i][3][:4000])), None) for a in asks]  # one passage for each thing asked
-    must = {i for i in must if i is not None}
+    must = {}
+    for q, a in ASKS:  # one passage for each thing asked
+        if q.search(query) and must.get(q.pattern) is None:
+            must[q.pattern] = next((i for i in order if a.search(units[i][3][:4000])), None)
+    must = {i for i in must.values() if i is not None}
     good = max(score.values()) * WEAK
     order = [*sorted(must, key=lambda i: -score[i]), *(i for i in order if i not in must and score[i] >= good)]
     picks, used = {}, 0
@@ -575,7 +580,7 @@ async def gather_web(fetcher, query, role, hint, days):
     return people + [r for r in found.values() if not (r.get("person") or "titled" in r)][:15]
 
 
-def own_address(page):
+def own_address(page, named=frozenset()):
     """The address a page gives for itself, if it is a plain one on the same site. The page wrote it, so it is checked like any other text."""
     here = urlsplit(page.url)
     kept = urlunsplit(here._replace(fragment=""))
@@ -585,6 +590,8 @@ def own_address(page):
     m = re.search(r'\bhref="(https?://[A-Za-z0-9.:-]+(?:/[\w.~!$&\'()*+,;=:@%/?-]*)?)"', tag)
     if not m or len(m[1]) > 500:
         return kept
+    if set(re.findall(r"/v?(\d+(?:\.\d+)*)(?=/)", here.path)) & named - set(re.findall(r"/v?(\d+(?:\.\d+)*)(?=/)", m[1])):
+        return kept  # the question names this version, and the page calls another address its main one
     try:
         there = urlsplit(html.unescape(m[1]))
         same = there.netloc.lower() == here.netloc.lower() and (there.scheme == here.scheme or there.scheme == "https")
@@ -612,15 +619,18 @@ LOCALE = re.compile(r"(?<=/)(?:[a-z]{2}|[a-z]{2}[-_][A-Za-z]{2})/")
 
 def one_of_each(found):
     """Best first, without copies of a page kept already: the same site in another language, or the same text at another address."""
-    kept, spots = [], set()
+    kept, spots = [], {}
     for r in found:
         p = urlsplit(r["url"])
         path, plain = re.subn(r"(?:/index)?\.md$", "", LOCALE.sub("", p.path, count=1))  # docs sites serve each page again as plain text
         spot, grams = (p.hostname, path.rstrip("/"), "" if plain else p.query), r.get("grams") or set()
         if spot in spots or any(k["host"] == p.hostname and grams and k["grams"] and len(grams & k["grams"]) > 0.9 * max(len(grams), len(k["grams"])) for k in kept):
+            if spots.get(spot) and not plain:  # the page itself stands for its plain-text copy
+                spots[spot].update(url=r["url"], title=r["title"])
+                spots[spot] = None
             continue
-        spots.add(spot)
         kept.append(r | {"host": p.hostname, "grams": grams})
+        spots[spot] = kept[-1] if plain else None
     return kept
 
 
@@ -628,7 +638,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     started, days = time.monotonic(), (freshness or {}).get("max_age_days")
     hint, wants = role_terms(role)
     full = f"{query} {hint}".strip()
-    site = bool(source and source.get("search_url"))
+    site, versions = bool(source and source.get("search_url")), set(re.findall(r"\b\d+(?:\.\d+)*\b", query))
     found = await site_search(fetcher, source["search_url"], query, account, role) if site else await gather_web(fetcher, query, role, hint, days)
 
     async def enrich(r):
@@ -646,7 +656,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
             r["status"] = 599
             return
         r["status"], r["final"] = page.status, page.url
-        r["final"] = own_address(page)
+        r["final"] = own_address(page, versions)
         if page.status != 200 or "html" not in page.ctype or len(page.body) > 3_000_000:
             return
         if is_login_wall(page):
@@ -670,7 +680,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         for job in late:
             job.cancel()
             jobs[job]["slow"] = True
-    found = [r for r in found if r.get("status", 200) not in (404, 410)]
+    found = [r for r in found if r.get("status", 200) not in (404, 410, 599)]
     if days:
         floor = date.fromordinal(date.today().toordinal() - days).isoformat()
         found = [r for r in found if not r["date"] or r["date"] >= floor]
@@ -745,19 +755,21 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
             s, trust = s - 0.5, trust - 0.2
             why.append("marked as replaced")
         if wants and wants.search(r["url"] + " " + r["title"]):
-            s += 0.5
+            s += 0.7 if wants.search(urlsplit(r["url"]).path.rstrip("/").rsplit("/", 1)[-1]) else 0.5  # the page is about it, not only its folder
             why.append(f"matches the {role} role"[:80])
         if r["date"] and newest and r["date"] < newest and not r.get("primary"):
             s -= min(0.2, (date.fromisoformat(newest) - date.fromisoformat(r["date"])).days / 3650)
         if r.get("status", 200) >= 400:  # a source we cannot open is no use to the agent
             s, trust = s - 1.5, trust - 0.2
             why.append("could not be opened")
-        if r.get("slow") and not r.get("own"):
-            s -= 0.4
+        if r.get("slow"):
+            s -= 0.2 if r.get("own") else 0.4
         if r.get("wall"):
             why.append("needs a login")
         r["score"], r["trust"] = s, round(max(0.05, min(0.99, r.get("trust") if r.get("primary") else trust)), 2)
         r["why"] = (r.get("why") or "; ".join(["Covers the query"] + why) + ".")[:300]
+        if versions & set(re.findall(r"/v?(\d+(?:\.\d+)*)(?=/)", urlsplit(r["url"]).path)):
+            r["score"] += 0.3  # the version asked for
         r["first_hand"], r["grams"] = bool(first and not spam), grams[i]
     found = one_of_each(sorted(found, key=lambda r: -r["score"]))
     if found[0].get("primary"):  # the source itself: copies and retellings add nothing but reading

@@ -18,6 +18,7 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 | 4 | 26 Dec, 17:46 | 11c8465 | 44 of 55 | 1,184 | The thing's page and the person's page lead different steps; Sonia's court opinion ranking | 11 failed: 10 `missing_fact`, 1 `wrong_source` |
 | 5 | 26 Dec, 18:10 | 0a0f2ec | 48 of 55 | 1,312 | Laureates, Python proposals and official sites found directly; reference pages first for role searches | 7 failed: 5 `missing_fact`, 2 `wrong_source` |
 | 6 | 26 Dec, 18:32 | 838de80 | 51 of 55 | 756 | Each page's own address, no copies next to the source, short fact boxes kept whole | 4 failed: 3 `missing_fact`, 1 `wrong_source` |
+| 7 | 26 Dec, 19:05 | 3f70bc5 | 49 of 55 | 699 | Sentences that answer, one copy of each page, slow official sites kept | 6 failed: 3 `wrong_source`, 2 `wrong_order`, 1 `missing_fact` |
 
 ## What we learned
 
@@ -41,5 +42,12 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 - We never showed a small table with the memory each size needs. Small tables now come whole.
 - The bridge's own site took longer than our 5-second limit. A slow official page is now ranked by its search excerpt, and its download finishes in the background for the next call.
 - A page about another winner of the same prize stood next to the right one. It is now left out.
+
+**Run 7.** Two tasks that passed before now failed. Both came from the new rule that keeps one copy of each page:
+
+- The question named version 18 of a product. We merged the page for version 18 into the page for the current version. The version in the question now decides.
+- The plain-text copy of a page took the place of the page itself. The page now wins.
+
+Two older tasks moved from `missing_fact` to `wrong_source` or `wrong_order`, so the grader now finds the facts. For run 8, the page that is about the thing asked comes before a page that only mentions it, a page we could not read in time no longer comes first, and a laureate's biography is offered next to the facts page.
 
 After run 3 the organizers added 15 practice tasks, so later runs are out of 55. The new ones ask about RFCs, Python proposals, IANA registries, PostgreSQL, AWS Lambda, Google Cloud Run and Nobel laureates.

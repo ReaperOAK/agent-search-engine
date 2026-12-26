@@ -601,6 +601,25 @@ def test_copies_of_one_page_take_one_place():
         ("https://pumps.test/pricing/", words), ("https://pumps.test/cn/pricing/", None), ("https://pumps.test/pricing/index.md?fresh=1", None),
         ("https://pumps.test/price-list", set(list(words)[:98])), ("https://pumps.test/limits/", {("a",) * 5}), ("https://other.test/pricing/", words))]
     assert [r["url"] for r in finder.one_of_each(found)] == ["https://pumps.test/pricing/", "https://pumps.test/limits/", "https://other.test/pricing/"]
+    twins = [{"url": u, "title": u} for u in ("https://pumps.test/limits/index.md", "https://pumps.test/limits/", "https://pumps.test/limits.md")]
+    assert [r["url"] for r in finder.one_of_each(twins)] == ["https://pumps.test/limits/"]
+
+
+def test_the_version_in_the_question_outranks_the_address_a_page_prefers():
+    page = type("P", (), {"url": "https://db.test/docs/18/numbers.html", "text": '<link rel="canonical" href="https://db.test/docs/current/numbers.html">'})
+    assert finder.own_address(page) == "https://db.test/docs/current/numbers.html"
+    assert finder.own_address(page, {"17"}) == "https://db.test/docs/current/numbers.html"
+    assert finder.own_address(page, {"18"}) == "https://db.test/docs/18/numbers.html"
+
+
+def test_the_plain_statement_beats_the_worked_example():
+    example = "The request price is 20 cents and the free tier provides 1 million requests per month. 3 million requests minus 1 million free tier requests is 2 million billable requests. "
+    filler = "Pumps move water uphill in every season and need a clean filter. " * 14
+    parts = "".join(f"<h2>Example {i}</h2><p>{example}</p><p>{filler}</p>" for i in range(8))
+    doc = extract.parse_html(f"<title>Pump cloud pricing</title><h1>Pump cloud pricing</h1><h2>Overview</h2><p>{filler}</p><p>The free tier includes one million requests per month.</p>{parts}", "https://pumps.test/pricing")
+    query = "Pump cloud pricing free monthly allowance"
+    best = finder.focus(query, doc, finder.rank_slices(query, doc.slices, 6), role=True)
+    assert "The free tier includes one million requests per month." in extract.open_focus(doc, best["slice_id"])
 
 
 def test_a_result_carries_the_page_own_address_and_the_source_stands_alone(monkeypatch):
