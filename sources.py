@@ -1,5 +1,5 @@
 """Primary-source lookups that need no key: SEC filings, US case law, the ACL Anthology and software release notes."""
-import asyncio, json, re
+import asyncio, json, math, re
 from datetime import date, timedelta
 from urllib.parse import urlsplit
 
@@ -137,7 +137,7 @@ async def sqlite_series(fetcher):
 
 async def releases(fetcher, query):
     """Official notes for the first release of the newest series, or the one before it, on the date asked about."""
-    if not re.search(r"\breleas|\bLTS\b|\bversions?\b|\bstable\b", query, re.I):
+    if not re.search(r"\breleas|\bLTS\b|\bstable\b|\b(?:newest|latest) (?:[\w.]+ ){0,3}version", query, re.I):
         return []
     products = (await load(fetcher, EOL) or {}).get("result", [])
     hits = [(len(n), p) for p in products for n in [p["label"], *p["aliases"], p["name"]]
@@ -187,6 +187,13 @@ async def standards(fetcher, query):
     """Standards by number, and IANA registries by name."""
     out = [(f"https://www.rfc-editor.org/rfc/rfc{int(n)}.html", f"RFC {int(n)}", "The standard itself, from the RFC Editor.") for n in re.findall(r"\bRFC[ -]?(\d{1,5})\b", query)]
     out += [(f"https://peps.python.org/pep-{int(n):04d}/", f"PEP {int(n)}", "The proposal itself, from python.org.") for n in re.findall(r"\bPEP[ -]?(\d{1,4})\b", query)]
+    if not out and re.search(r"\bPython\b", query) and re.search(r"\bproposal|\bPEPs?\b|\baccepted\b", query):
+        index = await load(fetcher, "https://peps.python.org/api/peps.json") or {}
+        titles = {n: {stem(w) for w in words(p["title"])} for n, p in index.items() if n != "0" and p.get("status") in ("Accepted", "Final", "Active", "Provisional")}
+        rare = {w: math.log(len(titles) / n) for w in {stem(w) for w in words(query)} if (n := sum(w in t for t in titles.values()))}
+        best = max(titles, key=lambda n: sum(rare.get(w, 0) for w in titles[n]) / (len(titles[n]) + 2) ** 0.5, default=None)
+        if best and len(titles[best] & set(rare)) > 1:
+            out.append((f"https://peps.python.org/pep-{int(best):04d}/", f"PEP {best}: {index[best]['title']}", "The proposal itself, from python.org."))
     if re.search(r"\bIANA\b", query):
         page = await fetcher.get("https://www.iana.org/protocols", render=False)
         want, best = {stem(w) for w in words(query)}, (0, 0)
@@ -200,7 +207,37 @@ async def standards(fetcher, query):
     return [{"url": u, "title": t, "date": None, "trust": 0.99, "why": why, "text": query, "primary": 2 - 0.1 * i} for i, (u, t, why) in enumerate(dict.fromkeys(out))][:3]
 
 
-CONNECTORS = (sec, case_law, anthology, releases, standards)
+PRIZES = {"physics": r"\bphysic", "chemistry": r"\bchemi", "medicine": r"\bmedicin|\bphysiolog", "literature": r"\bliteratur", "peace": r"\bpeace\b", "economic": r"\beconomic"}
+_laureates = []
+
+
+async def nobel(fetcher, query):
+    """The Nobel Foundation's page about a laureate, found by name, prize, birthplace or the reason for the prize."""
+    if not re.search(r"\bNobel\b", query):
+        return []
+    if not _laureates:
+        en, rows = lambda x: (x or {}).get("en") or "", []
+        for x in (await load(fetcher, "https://api.nobelprize.org/2.1/laureates?limit=1200") or {}).get("laureates", []):
+            name, place = en(x.get("fullName")) or en(x.get("orgName")), ((x.get("birth") or x.get("founded") or {}).get("place") or {})
+            kind = {"female": "woman mother daughter wife", "male": "man father son husband"}.get(x.get("gender"), "organization")
+            for prize in x.get("nobelPrizes", []):
+                page = next((u["href"] for u in prize.get("links", []) if "laureate facts" in (u.get("class") or [])), None)
+                if page:
+                    about = f"{name} {en(x.get('knownName'))} {kind} {en(place.get('city'))} {en(place.get('cityNow'))} {en(place.get('country'))} {en(place.get('countryNow'))} {en(prize.get('motivation'))} {prize['awardYear']}"
+                    rows.append((page, f"{en(x.get('knownName')) or name}, {en(prize.get('categoryFullName'))} {prize['awardYear']}", en(prize.get("category")).lower(), prize["awardYear"], {stem(w) for w in words(about)}))
+        _laureates[:] = rows  # in one step: two requests may both have loaded the list
+    fields = [k for k, pattern in PRIZES.items() if re.search(pattern, query, re.I)]
+    person = re.search(r"\bborn\b|\bbirth|\bwoman\b|\bman\b", query, re.I)  # organizations are founded, not born
+    pool = [x for x in _laureates if (not fields or any(f in x[2] for f in fields)) and not (person and "organization" in x[4])]
+    want = {stem(w) for w in words(query)} - {"nobel", "priz", "the", "of", "for", "and", "in", "born", "birth", "year", "laureate", "award", "co", "a", "an", "who"}
+    weight = {w: math.log(len(pool) / n) for w in want if (n := sum(w in x[4] for x in pool))}
+    first = re.search(r"\bfirst Nobel\b", query) and min((x[3] for x in pool), default=None)
+    scored = sorted(((sum(weight[w] for w in weight if w in x[4]) + 3 * (x[3] == first), x) for x in pool), key=lambda x: -x[0])
+    return [{"url": x[0], "title": x[1], "date": None, "trust": 0.98, "why": "Facts about the laureate and the prize, from the Nobel Foundation.", "text": query, "primary": 2 - 0.1 * i}
+            for i, (score, x) in enumerate(scored[:2]) if score > 4 and score > 0.6 * scored[0][0]]
+
+
+CONNECTORS = (sec, case_law, anthology, releases, standards, nobel)
 
 # Where well-known products, projects and institutions publish. A name in an address proves nothing; this list does.
 HOMES = [(re.compile(rf"\b(?:{names})\b"), domain) for names, domain in [
@@ -208,7 +245,7 @@ HOMES = [(re.compile(rf"\b(?:{names})\b"), domain) for names, domain in [
     ("Vercel", "vercel.com"), ("Netlify", "netlify.com"), ("Fly\\.io", "fly.io"), ("Stripe", "stripe.com"), ("Docker", "docs.docker.com"), ("Kubernetes", "kubernetes.io"),
     ("GitHub", "docs.github.com"), ("GitLab", "docs.gitlab.com"), ("PostgreSQL|Postgres", "postgresql.org"), ("MySQL", "dev.mysql.com"), ("SQLite", "sqlite.org"), ("Redis", "redis.io"),
     ("MongoDB", "mongodb.com"), ("Django", "djangoproject.com"), ("Node\\.js", "nodejs.org"), ("React", "react.dev"), ("Rust", "rust-lang.org"), ("Go blog|Golang", "go.dev"),
-    ("PEP|[Pp]ython (?:[Ee]nhancement )?[Pp]roposal", "peps.python.org"), ("RFC", "rfc-editor.org"), ("IANA", "iana.org"), ("W3C", "w3.org"), ("Unicode", "unicode.org"),
+    ("PEP|[Ee]nhancement [Pp]roposal|[Pp]ython\\b.{0,60}\\b[Pp]roposal", "peps.python.org"), ("RFC", "rfc-editor.org"), ("IANA", "iana.org"), ("W3C", "w3.org"), ("Unicode", "unicode.org"),
     ("Nobel", "nobelprize.org"), ("NASA", "nasa.gov"), ("Olympics?|Olympic Games", "olympics.com"), ("UNESCO", "unesco.org"), ("World Health Organization|WHO", "who.int"), ("World Bank", "worldbank.org"),
 ]]
 

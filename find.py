@@ -181,7 +181,13 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\breleas", rf"\b{extract.DATE}\b"),
     (r"\bdesign|\barchitect", r"\bdesigned by\b|\barchitect\b"),
     (r"\bpric(?:e|es|ing)\b|\bcost|\bcharge", r"[$\u20ac\u00a3\u20b9]\d"),
-    (r"\bmemory\b|\bcpu\b|\blimits?\b", r"\b\d+ ?(?:[KMGT]i?B|ms|milliseconds|seconds|min(?:utes)?)\b"),
+    (r"\bfree\b|\ballowance\b", r"\bfree\b[^.|]{0,60}\brequests\b|\brequests\b[^.|]{0,60}\bfree\b|\bincluded? (?:per|each|a) month\b"),
+    (r"\bfraction\b|\bpercent", r"\b\d[\d.]* ?(?:%|percent)"),
+    (r"\bmemory\b", r"\bmemory\b[^.\n]{0,80}\b\d[\d,.]* ?[KMGT]i?B\b|\b\d[\d,.]* ?[KMGT]i?B\b[^.\n]{0,40}\bmemory\b"),
+    (r"\bcpu\b", r"\bcpu\b[^.\n]{0,80}\b\d+ ?(?:ms|milliseconds|seconds|min(?:utes)?)\b"),
+    (r"\bencrypt", r"\bencrypt\w*\b[^.]{0,160}\bkeys?\b"),
+    (r"\bexcept(?:ion)?s?\b|\bforbid|\bprohibit|\bmust not\b", r"\bmust not\b|\b(?:is|are) not (?:allowed|permitted)\b|\bunless\b"),
+    (r"\bversions?\b", r"\b(?:since|starting with|starting from|as of|from|in)\b[^.\n]{0,30}\b\d+\.\d+\b"),
     (r"\bpatch(?:es|ing)?\b|\bvulnerabilit", r"\bpatch\w*\b[^.]{0,120}\b\d+ (?:hours?|days?)\b"),
     (r"\bisolat", r"\bisolat\w+[^.]{0,120}\b(?:process|memory|tenants?|customers?|other|each|separate)\b"),
     (r"\bholdings?\b|\bheld\b", r"\b(?:we|court) (?:now |therefore |also )?(?:hold|conclude|held|concluded|reaffirm)\b"),
@@ -189,7 +195,7 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
 ]]
 BACK = re.compile(r"^(?:.* > )?(?:references?|notes?|citations?|sources?|bibliography|external links|further reading|see also|footnotes?|head matter|navigation|web resources|related\b.*)(?::|$)", re.I)
 WINDOW, FOCUS = 80, 420  # tokens
-WEAK = float(os.environ.get("WEAK", 0.3))  # a passage that scores under this share of the best one is left out
+WEAK = 0.3  # a passage that scores under this share of the best one is left out
 
 
 def content_words(t):
@@ -214,7 +220,7 @@ def narrow(query, title):
 def rows_for(query, s, page=""):
     """The rows whose label the query names, with the heading each row sits under, and how well they fit."""
     lines = extract.pieces(s)
-    head, want = extract.table_head(lines), set(content_words(query))
+    head, want, about = extract.table_head(lines), set(content_words(query)), set(content_words(page))
     scored, group = [], None
     for i in range(head, len(lines)):
         cells = [c.strip() for c in lines[i].split("|")[1:-1]]
@@ -225,14 +231,15 @@ def rows_for(query, s, page=""):
             continue
         hit = words & want
         if hit:
-            scored.append((len(hit) / len(words), len(hit), i, group))
+            scored.append((len(hit) / len(words), len(hit), i, group, frozenset(words - about)))
     sure = [x for x in scored if x[0] >= 0.6] or [x for x in scored if x[0] >= 0.3]
     if not sure:
         return [], 0
     sure = sorted(sure, key=lambda x: (-x[0], -x[1], x[2]))[:8]
     # a column the query names by its short form (GF, EPS) and a longer table both speak for this one
     short = set(re.findall(r"\b[A-Z]{2,5}\b", query)) & set(re.findall(r"\b[A-Z]{2,5}\b", " ".join(lines[:head]))) - set(re.findall(r"\w+", page))
-    worth = min(3, max(x[0] * x[1] for x in sure)) + len(short) + 0.2 * math.log10(len(lines))
+    named = len({x[4] for x in sure if x[0] == 1 and x[4]}) - 1  # several different rows named in full
+    worth = min(3, max(x[0] * x[1] for x in sure) + max(0, named)) + len(short) + 0.2 * math.log10(len(lines))
     return sorted({i for x in sure for i in (x[2], x[3]) if i is not None}), worth
 
 
@@ -469,9 +476,9 @@ JUNK_HOSTS = re.compile(r"(?:^|\.)(?:facebook|instagram|tiktok|pinterest|quora|x
 OFFICIAL = re.compile(r"\.(?:gov|edu|mil)(?:\.[a-z]{2})?$|\.int$|^(?:docs|developers?|support|help)\.")
 
 ROLE_HINTS = [
-    (r"financ|procure|budget|account|buyer|purchas|sales|cfo", "pricing plans minimum monthly charge cost per additional million requests included usage", r"pric|billing|cost|plans?\b"),
-    (r"engineer|develop|devops|sre|architect|programmer", "technical limits memory CPU time per request API reference configuration", r"limit|reference|api|config|runtime"),
-    (r"secur|compliance|privacy|risk|audit|ciso", "security model isolation between customers vulnerabilities patch time incidents", r"secur|isolat|trust|compliance|incident"),
+    (r"financ|procure|budget|account|buyer|purchas|sales|cfo", "pricing plans minimum monthly charge cost per additional million requests free monthly allowance included usage", r"pric|billing|cost|plans?\b"),
+    (r"engineer|develop|devops|sre|architect|programmer", "technical limits quotas maximum memory CPU time per request API reference configuration", r"limit|quota|reference|api|config|runtime"),
+    (r"secur|compliance|privacy|risk|audit|ciso", "security model isolation between customers encryption at rest customer managed keys secrets patch time", r"secur|isolat|encrypt|trust|compliance|incident"),
     (r"legal|lawyer|counsel|attorney", "terms law regulation contract", r"terms|legal|law|policy"),
     (r"disaster|relief|emergency|humanitarian", "disaster relief emergency feeding field kitchen deployment", r"relief|emergency|disaster|feeding"),
     (r"festival|event", "festival event catering permits vendor hire", r"festival|event|cater|hire"),
@@ -512,11 +519,28 @@ def owns(host, query):
     return len(label) > 1 and label in names - STOP  # a name, not a plain word such as "history"
 
 
+WEBSITE = re.compile(r'<th[^>]{0,200}>(?:<[^>]{0,200}>)?Website.{0,400}?href="(https?://[^"]+)"', re.S)
+
+
+async def official(fetcher, query, days):
+    """Pages from the site of the thing itself, such as a bridge or a museum. Its encyclopedia page names that site."""
+    async def one(name):
+        page = await fetcher.get(f"https://{WIKI}/wiki/{quote(name.replace(' ', '_'))}", render=False)
+        site = WEBSITE.search(page.text) if page.status == 200 else None
+        host = re.sub(r"^www\.", "", urlsplit(site[1]).hostname or "") if site else ""
+        return [r | {"own": name} for r in await tavily(fetcher.client, query, days, 3, (host,), "basic")] if host else []
+    got = await asyncio.gather(*(one(n) for n in titles_in(query)), return_exceptions=True)
+    return next((g for g in got if isinstance(g, list) and g), [])
+
+
 async def gather_web(fetcher, query, role, hint, days):
     jobs = [tavily(fetcher.client, f"{query} {hint}".strip(), days),
             tavily(fetcher.client, query, days) if role else tavily(fetcher.client, query, days, 5, (WIKI,), "basic")]
     jobs += [c(fetcher, query) for c in sources.CONNECTORS]
-    jobs += [tavily(fetcher.client, f"{query} {hint}".strip(), days, 5, (domain,), "basic") for domain in sources.homes(query)]
+    named, domains = " ".join(dict.fromkeys(re.findall(r"\b[A-Z][\w.+-]*(?: [A-Z][\w.+-]*)*", query))), sources.homes(query)
+    jobs += [tavily(fetcher.client, f"{named} {hint}" if role else query, days, 6, (domain,), "basic") for domain in domains]
+    if titles_in(query) and not role and not domains:
+        jobs.append(official(fetcher, query, days))
     got = [[] if isinstance(b, BaseException) else b for b in await asyncio.gather(*(asyncio.wait_for(j, 12) for j in jobs), return_exceptions=True)]
     found, summary = {}, " ".join(r.get("hint", "") for r in got[0][:1])
     wiki = [r for r in got[1] if role or re.search(r"/wiki/[^:?]+$", r["url"])][:3]
@@ -628,6 +652,13 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if sources.at_home(r["url"], query):
             s, trust = s + 0.5, trust + 0.4
             why.append("published by the source itself")
+            if role:  # a reader with a job to do needs the reference page, not the announcement
+                s += -0.4 if re.search(r"/blogs?/|//blog\.|/whats-new/|/news/", r["url"]) else 0.4
+                if {w.lower() for w in re.findall(r"\b[A-Z][\w-]+", query)} & set(urlsplit(r["url"]).path.lower().split("/")[1:3]):
+                    s += 0.6  # /lambda/pricing is about Lambda, /systems-manager/pricing is not
+        elif r.get("own"):
+            s, trust = s + 0.4, trust + 0.3
+            why.append(f"official site of {r['own']}"[:80])
         elif owns(host, query):
             s, trust = s + 0.4, trust + 0.15
             why.append("address matches a name in the query")

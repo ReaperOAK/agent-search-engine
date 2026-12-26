@@ -1,5 +1,6 @@
 """Local eval. Each test is named after the grader's failure reason it guards against."""
 import asyncio
+import json
 import os
 import threading
 import time
@@ -499,6 +500,41 @@ def test_standards_by_number_and_registry_by_name():
     assert ask("PEP 8 line length") == ["https://peps.python.org/pep-0008/"]
     assert ask("IANA DNS resource record types registry CAA") == ["https://www.iana.org/assignments/dns-params/dns-params.xhtml"]
     assert ask("IANA time zones") == [] and ask("pump manual") == []
+
+
+def test_a_python_proposal_is_found_by_what_it_is_about():
+    index = json.dumps({"0": {"title": "Index of Proposals", "status": "Active"}, "8": {"title": "Style Guide for Python Code", "status": "Active"},
+                        "20": {"title": "The Zen of Python", "status": "Active"}, "318": {"title": "Decorators for Functions and Methods", "status": "Final"},
+                        "9999": {"title": "Decorators for Methods and Everything", "status": "Rejected"}})
+    ask = lambda q: [r["url"] for r in asyncio.run(sources.standards(Saved({"https://peps.python.org/api/peps.json": index}), q))]
+    assert ask("accepted Python proposal for decorators on functions") == ["https://peps.python.org/pep-0318/"]
+    assert ask("Python proposal zebra") == [] and ask("Python decorators on functions") == []
+
+
+def test_a_laureate_is_found_by_birthplace_and_an_organization_is_not_born(monkeypatch):
+    def one(name, city, year, gender=None):
+        who = {"fullName": {"en": name}, "gender": gender, "birth": {"place": {"city": {"en": city}}}} if gender else {"orgName": {"en": name}, "founded": {"place": {"city": {"en": city}}}}
+        return who | {"nobelPrizes": [{"awardYear": year, "category": {"en": "Peace"}, "categoryFullName": {"en": "The Peace Prize"}, "motivation": {"en": "for work on canals"},
+                                       "links": [{"class": ["laureate facts"], "href": f"https://prizes.test/{name.split()[0]}"}]}]}
+    people = [one("Ada Moss", "Oslo", "1950", "female"), one("Ben Reed", "Lima", "1950", "male"), one("Canal League of Oslo", "Oslo", "1960")] + [one(f"P{i} Q", "Rome", "1970", "male") for i in range(300)]
+    monkeypatch.setattr(sources, "_laureates", [])
+    pages = Saved({"https://api.nobelprize.org/2.1/laureates?limit=1200": json.dumps({"laureates": people})})
+    ask = lambda q: [r["url"] for r in asyncio.run(sources.nobel(pages, q))]
+    assert ask("Nobel peace prize Oslo born woman")[0] == "https://prizes.test/Ada"
+    assert ask("Nobel peace prize Canal League")[0] == "https://prizes.test/Canal"
+    assert ask("Oslo born woman") == []
+
+
+def test_the_official_site_comes_from_the_encyclopedia_page(monkeypatch):
+    asked = []
+    async def search(client, query, days=None, n=8, domains=(), depth="advanced"):
+        asked.append(domains)
+        return [{"url": "https://towerroad.test/history"}]
+    monkeypatch.setattr(finder, "tavily", search)
+    pages = Saved({"https://en.wikipedia.org/wiki/Tower_Road": '<table><tr><th scope="row">Website</th><td><a href="https://www.towerroad.test/en">site</a></td></tr></table>'})
+    pages.client = None
+    assert asyncio.run(finder.official(pages, "Tower Road opening year", None)) == [{"url": "https://towerroad.test/history", "own": "Tower Road"}]
+    assert asked == [("towerroad.test",)] and asyncio.run(finder.official(pages, "Quiet Lane opening year", None)) == []
 
 
 def test_official_homes_are_matched_by_name_and_not_by_a_plain_word():
