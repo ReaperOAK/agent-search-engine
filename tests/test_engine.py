@@ -557,6 +557,22 @@ def test_answer_patterns_stay_fast_on_hostile_text():
     assert asks[0].search("a setting of 10%") and asks[1].search("memory: 128 MB to 10,240 MB") and asks[2].search("accepted 1,250 papers")
 
 
+def test_a_result_carries_the_page_own_address_and_the_source_stands_alone(monkeypatch):
+    page = '<html><head><title>Pump prices</title><link rel="canonical" href="https://pumps.test/pricing/"></head><body><h1>Pump prices</h1><p>The Mark 4 pump costs 40 dollars a month for one site.</p></body></html>'
+    async def search(client, query, days=None, n=8, domains=(), depth="advanced"):
+        return [{"url": u, "title": "Pump prices", "date": None, "text": "", "base": 0.5} for u in ("https://pumps.test/old-page?ref=mail#top", "https://copycat.test/pumps")]
+    async def source(fetcher, query):
+        return [{"url": "https://standards.test/pump-4", "title": "Pump 4", "date": None, "trust": 0.9, "why": "The standard itself.", "text": query, "primary": 2}] if "standard" in query else []
+    monkeypatch.setattr(finder, "tavily", search)
+    monkeypatch.setattr(finder, "work", lambda job, *a: asyncio.to_thread(job, *a))
+    monkeypatch.setattr(finder.sources, "CONNECTORS", (source,))
+    pages = Saved({"https://pumps.test/old-page?ref=mail#top": page, "https://copycat.test/pumps": page.replace("pumps.test/pricing/", "copycat.test/pumps")})
+    pages.client = None
+    urls = lambda q: [r["url"] for r in asyncio.run(finder.find(pages, q))]
+    assert "https://pumps.test/pricing/" in urls("mark 4 pump price")
+    assert urls("mark 4 pump standard") == ["https://standards.test/pump-4"]
+
+
 def test_official_homes_are_matched_by_name_and_not_by_a_plain_word():
     assert sources.homes("Kubernetes pod limits") == ["kubernetes.io"] and sources.homes("how to react to a recall") == []
     assert sources.at_home("https://kubernetes.io/docs/pods", "Kubernetes pod limits")

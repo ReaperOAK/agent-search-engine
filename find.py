@@ -191,6 +191,7 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bversions?\b", r"\b(?:since|starting with|starting from|as of|from|in)\b[^.\n]{0,30}\b\d+\.\d+\b"),
     (r"\bpatch(?:es|ing)?\b|\bvulnerabilit", r"\bpatch\w*\b[^.]{0,120}\b\d+ (?:hours?|days?)\b"),
     (r"\bisolat", r"\bisolat\w+[^.]{0,120}\b(?:process|memory|tenants?|customers?|other|each|separate)\b"),
+    (r"\bisolat", r"\b(?:boundar\w{1,4}|sandbox\w{0,5}|isolat\w{1,4})\b[^.]{0,80}\b(?:virtual machines?|hypervisor|micro-?vms?|isolates?|processes)\b"),
     (r"\bholdings?\b|\bheld\b", r"\b(?:we|court) (?:now |therefore |also )?(?:hold|conclude|held|concluded|reaffirm)\b"),
     (r"\baccepted\b|\bacceptance\b", r"\baccept\w+\b[^.]{0,120}(?<![\d,])\d[\d,]{2,20}\b|(?<![\d,])\d[\d,]{2,20}\b[^.]{0,120}\baccept\w+"),
 ]]
@@ -332,8 +333,11 @@ def focus(query, doc, ranked, role=False):
             break
         picks.setdefault(s.id, []).extend(run)
         used += n
+    for s in doc.slices:  # half of a short fact box misleads: take all of it
+        if s.id in picks and s.kind == "section" and extract.tokens(s.content) <= 200:
+            picks[s.id] = range(len(extract.pieces(s)))
     ref = extract.focus_id(list(picks.items()))
-    return {"slice_id": ref, "kind": "section", "title": f"Best passages: {units[order[0]][0].title}"[:90], "tokens": used}
+    return {"slice_id": ref, "kind": "section", "title": f"Best passages: {units[order[0]][0].title}"[:90], "tokens": extract.tokens(extract.open_focus(doc, ref))}
 
 
 # ---------- web search ----------
@@ -479,7 +483,7 @@ OFFICIAL = re.compile(r"\.(?:gov|edu|mil)(?:\.[a-z]{2})?$|\.int$|^(?:docs|develo
 ROLE_HINTS = [
     (r"financ|procure|budget|account|buyer|purchas|sales|cfo", "pricing plans minimum monthly charge cost per additional million requests free monthly allowance included usage", r"pric|billing|cost|plans?\b"),
     (r"engineer|develop|devops|sre|architect|programmer", "technical limits quotas maximum memory CPU time per request API reference configuration", r"limit|quota|reference|api|config|runtime"),
-    (r"secur|compliance|privacy|risk|audit|ciso", "security model isolation between customers encryption at rest customer managed keys secrets patch time", r"secur|isolat|encrypt|trust|compliance|incident"),
+    (r"secur|compliance|privacy|risk|audit|ciso", "security design overview isolation boundary encryption at rest environment variables customer managed key patch time", r"secur|isolat|encrypt|trust|compliance|incident"),
     (r"legal|lawyer|counsel|attorney", "terms law regulation contract", r"terms|legal|law|policy"),
     (r"disaster|relief|emergency|humanitarian", "disaster relief emergency feeding field kitchen deployment", r"relief|emergency|disaster|feeding"),
     (r"festival|event", "festival event catering permits vendor hire", r"festival|event|cater|hire"),
@@ -532,7 +536,7 @@ async def official(fetcher, query, days):
         host = re.sub(r"^www\.", "", (urlsplit(site[1]).hostname or "").lower()) if site else ""
         if not host or SHARED_HOSTS.search(host) or JUNK_HOSTS.search(host) or HOSTING.search(host) or sources.OPEN_TO_ALL.search(site[1]):
             return []  # anyone can have a page there
-        return [r | {"own": name} for r in await tavily(fetcher.client, query, days, 3, (host,), "basic")
+        return [r | {"own": name} for r in await tavily(fetcher.client, query, days, 5, (host,), "basic")
                 if ("." + (urlsplit(r["url"]).hostname or "").lower()).endswith("." + host) and not sources.OPEN_TO_ALL.search(r["url"])]
     got = await asyncio.gather(*(one(n) for n in titles_in(query)), return_exceptions=True)
     return next((g for g in got if isinstance(g, list) and g), [])
@@ -607,6 +611,8 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if is_login_wall(page):
             r["wall"] = True
             return
+        if not site and (urlsplit(r["final"]).path.strip("/") or not urlsplit(r["url"]).path.strip("/")):
+            r["asked"], r["url"] = r["url"], r["final"].split("#")[0]  # the page's own name for itself: old and campaign addresses lead to the same page
         doc = await read(page)
         if r.get("person") and not r.get("moved") and (m := same_name(doc, query)):
             r.update(url=m[1], moved=True)
@@ -627,7 +633,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     if days:
         floor = date.fromordinal(date.today().toordinal() - days).isoformat()
         found = [r for r in found if not r["date"] or r["date"] >= floor]
-    alive = {r["url"] for r in found if r.get("status") == 200}
+    alive = {u for r in found if r.get("status") == 200 for u in (r["url"], r.get("asked"))}
     same = {}
     for r in found:  # one page can have several addresses
         first = same.setdefault(re.sub(r"^https?://(?:www\.)?|#.*|/$", "", r.get("final") or r["url"]).lower(), r)
@@ -672,6 +678,8 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
             why.append("reference work")
         if r.get("exact") and not LIFE.search(query):
             s += 0.35
+        elif r.get("titled") and r["titled"] in alive:
+            s -= 0.4  # "Golden Gate" when "Golden Gate Bridge" has a page
         if r.get("person"):  # the person's own page answers a question about a life; other questions are about the thing
             s += 1.5 if LIFE.search(query) else 0
             why.append(f"about {r['person']}")
@@ -709,6 +717,8 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         r["why"] = (r.get("why") or "; ".join(["Covers the query"] + why) + ".")[:300]
         r["first_hand"] = bool(first and not spam)
     found.sort(key=lambda r: -r["score"])
+    if found[0].get("primary"):  # the source itself: copies and retellings add nothing but reading
+        found = [r for r in found if r.get("primary") or sources.at_home(r["url"], query) or urlsplit(r["url"]).hostname == urlsplit(found[0]["url"]).hostname]
     if found[0]["first_hand"]:  # lists that copy each other would outvote the one page that measured
         found = [r for r in found if not r.get("copied")]
     return [{k: r[k] for k in ("url", "title", "date", "trust", "why")} | {"title": extract.scrub(r["title"])[0][:90] or r["url"]} for r in found[:RESULTS - (not role and not site and bool(TABULAR.search(query)) and found[0].get("fit", 0) > 1.2)]]
