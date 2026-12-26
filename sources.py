@@ -1,7 +1,7 @@
 """Primary-source lookups that need no key: SEC filings, US case law, the ACL Anthology and software release notes."""
 import asyncio, json, math, re
 from datetime import date, timedelta
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 SEC = "https://www.sec.gov"
 
@@ -127,7 +127,7 @@ async def anthology(fetcher, query):
 
 EARLIER = re.compile(r"\b(?:previous|prior) to\b|\bsecond[- ](?:newest|latest)\b|\bbefore (?:the )?(?:most recent|newest|latest|last|that|it)\b|\bpreceding\b", re.I)
 EOL = "https://endoflife.date/api/v1/products/"
-# Where each project announces the first release of a series. {v} 3.4, {_} 3_4, {-} 3-4, {n} 34, {day} 2024/12/25
+# Where each project announces the first release of a series. {v} 3.4, {_} 3_4, {-} 3-4, {n} 34, {short} 3 for 3.0, {code} its code name, {day} 2024/12/25, {ymd} 2024/20241225
 ANNOUNCED = {
     "go": ["https://go.dev/blog/go{v}"],
     "ruby": ["https://www.ruby-lang.org/en/news/{day}/ruby-{-}-0-released/"],
@@ -142,9 +142,16 @@ ANNOUNCED = {
     "sqlite": ["https://www.sqlite.org/releaselog/{_}_0.html"],
     "java": ["https://inside.java/{day}/the-arrival-of-java-{v}/", "https://inside.java/{day}/the-arrival-of-java{v}/", "https://github.com/openjdk/jdk/releases/tag/jdk-{v}-ga"],  # openjdk.org and oracle.com/java refuse us
     "typescript": ["https://devblogs.microsoft.com/typescript/announcing-typescript-{-}/"],
+    "swift": ["https://www.swift.org/blog/swift-{v}-released/", "https://www.swift.org/blog/swift-{short}-released/", "https://www.swift.org/blog/announcing-swift-{short}/"],
+    "mysql": ["https://dev.mysql.com/doc/relnotes/mysql/{v}/en/news-{-}-0.html"],
+    "wordpress": ["https://wordpress.org/documentation/wordpress-version/version-{-}/"],  # the site limits requests, so do not guess
+    "redis": ["https://raw.githubusercontent.com/redis/redis/{v}.0/00-RELEASENOTES"],  # the file as it was on the day of the release, with its date
+    # the posts state the day. The release notes cover the whole series
+    "ubuntu": ["https://ubuntu.com/blog/canonical-releases-ubuntu-{-}-{code}", "https://ubuntu.com/blog/canonical-releases-ubuntu-{-}-lts-{code}", "https://ubuntu.com/blog/ubuntu-{-}-lts-released", "https://documentation.ubuntu.com/release-notes/{v}/"],
+    "debian": ["https://www.debian.org/News/{ymd}", "https://chronicles.debian.org/www/News/{ymd}"],  # older news moved to the second address
 }
 # Products the lifecycle data does not list under the name people use. "data" names the entry with the same releases
-UNLISTED = [{"name": "java", "label": "Java", "aliases": ["JDK", "OpenJDK"], "data": "oracle-jdk"}, {"name": "typescript", "label": "TypeScript", "aliases": []}]
+UNLISTED = [{"name": "java", "label": "Java", "aliases": ["JDK", "OpenJDK"], "data": "oracle-jdk"}, {"name": "typescript", "label": "TypeScript", "aliases": []}, {"name": "swift", "label": "Swift", "aliases": []}]
 
 
 def newest_first(names):
@@ -158,16 +165,36 @@ async def sqlite_series(fetcher):
     return [{"name": v, "releaseDate": d} for d, v in rows]
 
 
-async def typescript_series(fetcher):
-    """TypeScript's published versions: a series begins with its first version that is not a beta or a release candidate."""
-    times = (await load(fetcher, "https://registry.npmjs.org/typescript") or {}).get("time", {})
+def first_of_series(versions):
+    """A series begins with its first version that is not a beta or a release candidate."""
     first = {}
-    for day, v in sorted((day, v) for v, day in times.items() if re.fullmatch(r"\d+\.\d+\.\d+", v)):
-        first.setdefault(v.rsplit(".", 1)[0], day[:10])
+    for day, v in sorted((day, v) for v, day in versions if re.fullmatch(r"\d+\.\d+(?:\.\d+)?", v)):
+        first.setdefault(".".join(v.split(".")[:2]), day[:10])
     return [{"name": v, "releaseDate": d} for v, d in first.items()]
 
 
-OWN_SERIES = {"sqlite": sqlite_series, "typescript": typescript_series}
+async def typescript_series(fetcher):
+    return first_of_series((await load(fetcher, "https://registry.npmjs.org/typescript") or {}).get("time", {}).items())
+
+
+async def swift_series(fetcher):
+    return first_of_series((r["name"], r["date"]) for r in await load(fetcher, "https://www.swift.org/api/v1/install/releases.json") or [])
+
+
+OWN_SERIES = {"sqlite": sqlite_series, "typescript": typescript_series, "swift": swift_series}
+
+
+def spelled(v):
+    """The pattern for a version in an address, where 3.4 may be written 3-4 or 3_4."""
+    return re.escape(v).replace(r"\.", "[._-]")
+
+
+def is_release_page(page, v):
+    """A 200 proves nothing: an old address may lead to an index, and the first page of a series may be about a preview. The title or the final address has to name the version."""
+    title = re.search(r"<title[^>]*>([^<]*)", page.text)
+    title = title[1] if title else ""
+    named = rf"(?<!\d)(?<!\d[._-])(?:{spelled(v)}(?!\d)|{spelled(v.removesuffix('.0'))}(?![._-]?\d))"
+    return bool(re.search(named, f"{title} {page.url}")) and not re.search(r"\bmilestone\b|\brelease candidate\b", title, re.I)
 
 
 async def releases(fetcher, query):
@@ -202,17 +229,29 @@ async def releases(fetcher, query):
         r = by_name[v]
         first = date.fromisoformat(r["releaseDate"])
         shapes = ANNOUNCED.get(name, [])
-        urls = [u.format(v=v, _=v.replace(".", "_"), n=v.replace(".", ""), day=(first + timedelta(d)).strftime("%Y/%m/%d"), **{"-": v.replace(".", "-")})
-                for u in shapes for d in ((0, 1, -1) if "{day}" in u else (0,))]
+        urls = [u.format(v=v, _=v.replace(".", "_"), n=v.replace(".", ""), short=v.removesuffix(".0"), code=(r.get("codename") or "").lower().replace(" ", "-"),
+                         day=(first + timedelta(d)).strftime("%Y/%m/%d"), ymd=(first + timedelta(d)).strftime("%Y/%Y%m%d"), **{"-": v.replace(".", "-")})
+                for u in shapes for d in ((0, 1, -1) if "{day}" in u or "{ymd}" in u else (0,))]
         latest, what = r.get("latest") or {}, "first release"
         link = latest.get("link") or ""
-        if not shapes and latest.get("name") and latest["name"] in link:
+        last = latest.get("name") and rf"(?<!\d){spelled(latest['name'])}(?!\d)"
+        if not shapes and last and (written := re.search(last, link)):
             # a project may begin or stop writing "v" in its tags between the first release and the latest
-            urls += [re.sub(rf"v?{re.escape(latest['name'])}", mark + x, link) for mark in ("v", "") for x in (f"{v}.0", v, f"{v}.0.0")]
+            sep = re.search(r"[._-]|$", written[0])[0] or "."
+            urls += [re.sub(f"v?{last}", mark + x.replace(".", sep), link) for mark in ("v", "") for x in (f"{v}.0", v, f"{v}.0.0")]
         elif not shapes and re.search(rf"(?<![\d.]){re.escape(v)}(?!\d|\.\d)", link):  # one page for the whole series
             urls, what = [link], "release notes"
-        got = await asyncio.gather(*(fetcher.get(u, render=False) for u in urls), return_exceptions=True)
-        return next((p.url for p in got if not isinstance(p, Exception) and p.status == 200), None), r["releaseDate"], what
+
+        async def read(urls):
+            got = await asyncio.gather(*(fetcher.get(u, render=False) for u in urls), return_exceptions=True)
+            return [p for p in got if not isinstance(p, Exception) and p.status == 200]
+
+        pages = await read(urls)
+        if not any(is_release_page(p, v) for p in pages):  # the page of a preview may list the release that came out on the day, on a page beside it
+            listed = [(p.url, re.search(rf'href="([^":/]+)"[^>]*>[^<]*{re.escape(v)}\.\d+ \({r["releaseDate"]}\)', p.text)) for p in pages]
+            pages = await read([urljoin(base, m[1]) for base, m in listed if m])
+        url = next((p.url for p in pages if is_release_page(p, v)), None)
+        return url, r["releaseDate"], "release notes" if url and url.endswith(f"/release-notes/{v}/") else what
 
     out = []
     for v, (url, when, what) in zip(order, await asyncio.gather(*map(notes, order))):
