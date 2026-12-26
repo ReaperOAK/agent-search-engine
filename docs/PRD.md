@@ -1,4 +1,4 @@
-# PRD: Search engine for agents
+# PRD: Tiffin, a search engine for agents
 
 Event: Hack the Flame 2.0, Track 1 (Produck). Last updated: 26 Dec 2026, 15:10 IST.
 New here? Read [ARCHITECTURE.md](ARCHITECTURE.md) first. It explains what the product does.

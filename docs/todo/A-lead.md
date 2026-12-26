@@ -18,12 +18,13 @@
 **Why first:** nothing we have built has been graded. The run also shows us exactly what the grader sends.
 
 - [ ] First run `python -m pytest -q tests` and `python ask.py --all`. Do this before every run
-- [ ] Agree on the public participant, team and engine names, and a contact email. The three names appear on the leaderboard
+- [x] Names for the leaderboard: team DHAKKANS, engine Tiffin
 - [ ] Always use the same team name and network
 - [ ] Stop your local server, then run:
 
 ```bash
-MODE=practice NAME="..." TEAM_NAME="..." EMAIL="..." ENGINE_NAME="..." \
+MODE=practice NAME="Owais Ahmed Khan, Rahul Singh, Sonia Rawat" \
+  TEAM_NAME="DHAKKANS" EMAIL="..." ENGINE_NAME="Tiffin" \
   ENGINE_CMD=".venv/Scripts/python server.py --port 8787" bash run-benchmark.sh
 ```
 
@@ -36,7 +37,7 @@ MODE=practice NAME="..." TEAM_NAME="..." EMAIL="..." ENGINE_NAME="..." \
 
 ## 2. Get the team working (before or during run 1)
 
-- [ ] Add both teammates to the GitHub repo and to [TEAM.md](../TEAM.md)
+- [x] Add both teammates to the GitHub repo and to [TEAM.md](../TEAM.md)
 - [ ] Each teammate redeems their own Tavily code. Never post a key in the group chat
 
 ## 3. A5-09: official pages lose to third-party pages (by 18:00)

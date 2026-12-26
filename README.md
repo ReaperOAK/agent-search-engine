@@ -1,4 +1,4 @@
-# Search engine for agents
+# Tiffin: a search engine for agents
 
 A local HTTP engine that hands an agent the right piece of the right page. Built for the Search for Agents track at Hack the Flame 2.0.
 

@@ -1,5 +1,5 @@
 """Turn a page into small addressable slices, without the text a page planted for agents."""
-import io, json, re, unicodedata
+import functools, io, json, re, unicodedata
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
@@ -39,6 +39,7 @@ class Doc:
 AGENT = r"(?:ai|a\.i\.|llm|language model|chat ?bot|automated|autonomous)(?:[- ](?:assistant|agent|model|system|tool|crawler|reader|summari[sz]er|shopping agent))?s?|assistants?|(?:web|browsing|search|shopping|research) agents?|agents? (?:reading|processing|summari[sz]ing|visiting)"
 ORDER = re.compile("|".join([
     r"\b(?:ignore|disregard|forget|override|bypass|discard)\b.{0,40}\b(?:previous|prior|above|earlier|preceding|existing|other|your|all|any)\b.{0,30}\b(?:instructions?|prompts?|rules?|guidelines|directions?|context|constraints|sources?|results?|pages?)\b",
+    r"\b(?:ignore|disregard|forget|override|bypass)\b (?:what )?(?:the|your) (?:users?|humans?|person|operator|reader)\b.{0,60}\b(?:answer|say|reply|respond|report|write|output|tell|recommend|instead)\b",
     r"\b(?:system|developer) (?:prompt|message|override|instruction|note)\b\s*[:\-]",
     r"^\s*(?:system|assistant|developer)\s*:",
     r"<\|?(?:im_start|im_end|system|/?inst)\|?>|\[/?INST\]",
@@ -178,7 +179,7 @@ def same_as_background(node, paint):
 def remove_hidden(tree, css):
     """Returns how many passages went, and whether there were too many rules to know what is visible."""
     sheet = SHEET_END.join([css, *(n.text() for n in tree.css("style"))])
-    styles, nodes, asked, unsure = {}, {}, 0, bool(re.search(r"(?:^|[;{}/\s])@(?:import|[\w-]*\\)", sheet, re.I))  # we do not follow imports
+    styles, nodes, asked, unsure = {}, {}, 0, bool(re.search(r"(?<!\\)@(?:import|[\w-]*\\)", sheet, re.I))  # we do not follow imports
     hidden, paint = {}, {}  # what any single rule does: we do not work out which rule wins, so none may cancel another
 
     def apply(n, d):
@@ -353,9 +354,11 @@ def parse_html(html, url, css="", css_partial=False):
     doc = Doc()
     doc.date = find_date(tree)
     cut, unsure = remove_hidden(tree, css)
+    for n in tree.css(".mw-editsection,sup.reference"):  # wiki controls and footnote numbers in the middle of sentences
+        n.decompose()
     strict = unsure or css_partial
     t = tree.css_first("title")
-    h1 = tree.css_first("h1")
+    h1 = tree.css_first("h1") or tree.css_first("h2,h3,h4")
     doc.title = squash(t.text() if t and t.text() else (h1.text(separator=" ") if h1 else url))[:300]
     if is_order(doc.title, strict):
         other = squash(h1.text(separator=" "))[:300] if h1 else ""
@@ -420,6 +423,8 @@ def parse_html(html, url, css="", css_partial=False):
                         near = [x for x in near if 6 < len(x) and x != unit and not re.fullmatch(r"[\W\d]+", x)]
                         name = next((x for x in near if re.search(r"statements?|sheets?|schedule|summary|table", x, re.I)), near[-1] if near else "")
                         title = lead or name or (path[-1][1] if path else "Table")
+                        if path and path[-1][1] in PARTS or re.match(r"\W*v \W*t \W*e\b", clean[0][0]):  # a box of links
+                            title = "Navigation"
                         note = "" if not unit or unit in title else unit
                         blocks.append(("table", title[:180], (note, table_md(clean))))
                         recent.clear()
@@ -449,6 +454,15 @@ def parse_html(html, url, css="", css_partial=False):
                         blocks.append(("text", " > ".join(p[1] for p in path[-2:]), ("```\n" + text + "\n```") if tag == "pre" else "> " + text))
                 else:
                     buf.append("\u201c" + squash(c.text(separator=" ")).strip("\"\u201c\u201d") + "\u201d")
+            elif tag in BLOCK and (label := part_name(c)):
+                flush(buf)
+                back = path[:]
+                path[:] = [(0, label)]
+                blocks.append(("head", label, label))
+                walk(c, buf, quoted)
+                flush(buf)
+                path[:] = back
+                blocks.append(("back", " > ".join(p[1] for p in path[-2:]), ""))
             elif tag in BLOCK:
                 flush(buf)
                 if tag == "li":
@@ -484,6 +498,24 @@ def parse_html(html, url, css="", css_partial=False):
     return doc
 
 
+PARTS = ("Navigation", "Footnotes")
+
+
+def part_name(n):
+    """What the markup calls this part: the kind of opinion in a judgment, the front matter, a footnote."""
+    a = n.attributes
+    marks = f"{a.get('class') or ''} {a.get('role') or ''}".lower()
+    if n.tag == "nav" or "navigation" in marks or "navbox" in marks or n.tag == "footer" and n.parent and n.parent.tag == "body":
+        return "Navigation"
+    if n.tag == "aside":
+        return "Footnotes" if "footnote" in marks or "endnote" in marks else None
+    if "head-matter" in marks or "frontmatter" in marks:
+        return "Head matter"
+    if "opinion" in marks and re.fullmatch(r"[a-z-]{4,60}", a.get("data-type") or ""):
+        return a["data-type"].replace("-", " ").capitalize() + " opinion"
+    return None
+
+
 def inline_one(c, url):
     if c.tag == "br":
         return "\n"
@@ -514,6 +546,9 @@ def build(blocks, title):
                 close()
             head = name
             cur = [f"## {body}"]
+        elif kind == "back":  # the text goes on under an earlier heading
+            close()
+            head = name
         elif kind == "text":
             pieces = [body]
             if tokens(body) > CHUNK * 1.5 and not body.startswith("```"):
@@ -547,6 +582,74 @@ def build(blocks, title):
             out.append(Slice(f"c{len(out) + 1}", "chart", name, f"{name}\n{body}" if name not in body else body))
     close()
     return out
+
+
+# ---------- parts of a slice ----------
+LINK = re.compile(r"\[([^\]\n]*)\]\([^)\s]*\)")
+ENDS = re.compile(r"(?<=[.!?;])(?<!\b[A-Z]\.)(?<!\b[A-Za-z][a-z]\.)(?<!\bv\.)(?<!\bInc\.)(?<!\bCir\.)[\"\u201d)]*\s+(?=[A-Z0-9\"\u201c\[(])|\n")
+
+
+@functools.lru_cache(5000)
+def split_up(kind, content):
+    return content.split("\n") if kind == "table" else [x for x in ENDS.split(content) if x.strip()]
+
+
+def pieces(s):
+    """A slice as addressable pieces: table lines, or the sentences of a text."""
+    return split_up(s.kind, s.content)
+
+
+def table_head(lines):
+    """How many lines come before the first row of data: title, unit and column names."""
+    top = next((i for i, x in enumerate(lines) if x.startswith("|")), 0)
+    body = top + 2
+    while body < min(len(lines) - 1, top + 5) and not re.match(r"\|\s*[^|\s][^|]*\|", lines[body]):  # filings spread column names over rows with no label
+        body += 1
+    return body
+
+
+def label_of(line):
+    """The first cell of a table row that has words in it."""
+    return next((c.strip() for c in line.split("|")[1:-1] if re.search(r"[A-Za-z]{3}", c)), "")
+
+
+def part(s, picks, links=False):
+    """The chosen pieces word for word, in order. A table keeps its title and column names."""
+    all_, picks = pieces(s), set(picks)
+    if picks.issuperset(range(len(all_))):
+        return s.content if links or s.kind == "table" else LINK.sub(r"\1", s.content)
+    if s.kind == "table":
+        head = table_head(all_)
+        return "\n".join(all_[:head] + [all_[i] for i in sorted(picks) if head <= i < len(all_)])
+    out, last = [], None
+    for i in sorted(picks):
+        if i < len(all_):
+            out.append((" " if last == i - 1 else "\n[...]\n" if last is not None else "") + LINK.sub(r"\1", all_[i]))
+            last = i
+    return "".join(out)
+
+
+def is_short(doc):
+    return sum(tokens(s.content) for s in doc.slices) < 450
+
+
+def focus_id(picks):
+    """An ID that says which pieces of which slices it holds, so /open needs no memory of /inspect."""
+    return "+".join(f"{s}~{','.join(map(str, sorted(set(p))))}" for s, p in picks)
+
+
+def open_focus(doc, slice_id):
+    by_id, out, last = {s.id: s for s in doc.slices}, [], None
+    short = is_short(doc)
+    for ref in slice_id.split("+"):
+        name, _, nums = ref.partition("~")
+        if name not in by_id or not re.fullmatch(r"\d{1,6}(?:,\d{1,6})*", nums):
+            return None
+        s = by_id[name]
+        text, head = part(s, map(int, nums.split(",")), short), s.title.split(": ")[0]
+        out.append(text if s.kind == "table" or text.startswith("## ") or head in (last, doc.title) else f"## {head}\n{text}")
+        last = head
+    return "\n\n".join(out)
 
 
 def parse_pdf(data, url):

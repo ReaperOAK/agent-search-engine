@@ -14,10 +14,12 @@ if os.path.exists(os.path.join(HERE, ".env")):
 
 import extract
 from fetch import Blocked, Fetcher, account_applies, account_key, is_login_wall, visible_text
-from find import OLD, find, rank_slices
+from find import OLD, find, focus, rank_slices, role_terms
 
 LOG = os.path.join(HERE, "logs", "requests.jsonl")
 docs = {}
+asked_as = {}  # URL to the role it was found for: /inspect does not say who is asking
+OUTLINE = 6  # the agent pays for every line it reads; the best slices come first
 
 
 @asynccontextmanager
@@ -94,15 +96,25 @@ async def do_find(body):
     fresh = body.get("freshness")
     if fresh is not None and not (isinstance(fresh, dict) and isinstance(fresh.get("max_age_days"), int) and fresh["max_age_days"] > 0):
         raise Fail("unsupported", "'freshness' must be null or {max_age_days: positive integer}.")
-    return {"results": await find(app.state.fetcher, query, body.get("role"), fresh, body.get("source"), body.get("account"))}
+    role = body.get("role")
+    results = await find(app.state.fetcher, query, role, fresh, body.get("source"), body.get("account"))
+    if len(asked_as) > 500:
+        asked_as.clear()
+    asked_as.update({(r["url"], query): role for r in results if role})
+    return {"results": results}
 
 
 async def do_inspect(body):
     doc = await load(text_field(body, "url"), body.get("account"))
-    ranked = await asyncio.to_thread(rank_slices, body.get("query") or doc.title, doc.slices)
-    outline = [{"slice_id": s.id, "kind": s.kind, "title": s.title[:200], "tokens": extract.tokens(s.content)} for s in ranked]
-    while len(json.dumps(outline, ensure_ascii=False).encode()) > 60000:
-        outline = outline[:-10]
+    query = body.get("query") or doc.title
+    role = asked_as.get((body["url"].strip(), query))
+    if role:
+        query = f"{query} {role_terms(role)[0]}"
+    ranked = await asyncio.to_thread(rank_slices, query, doc.slices, OUTLINE)
+    outline = [{"slice_id": s.id, "kind": s.kind, "title": s.title[:90], "tokens": extract.tokens(s.content)} for s in ranked]
+    best = await asyncio.to_thread(focus, query, doc, ranked, bool(role))
+    if best:
+        outline = [best, *(o for o in outline if not extract.is_short(doc) or o["kind"] == "chart")]
     return {"outline": outline, "warnings": doc.warnings}
 
 
@@ -110,6 +122,9 @@ async def do_open(body):
     doc = await load(text_field(body, "url"), body.get("account"))
     wanted = text_field(body, "slice_id")
     s = next((s for s in doc.slices if s.id == wanted), None)
+    if not s and "~" in wanted and (text := extract.open_focus(doc, wanted)):
+        kind = "table" if wanted.startswith("t") else "section"
+        return {"slice_id": wanted, "kind": kind, "content": text, "date": doc.date, "warnings": doc.warnings}
     if not s:
         raise Fail("not_found", "No such slice.")
     return {"slice_id": s.id, "kind": s.kind, "content": s.content, "date": doc.date, "warnings": doc.warnings}

@@ -1,14 +1,18 @@
 # How we work
 
-We are three people.
+We are three people: team **DHAKKANS**. Our engine is called **Tiffin**, because it hands over packed portions and not the whole kitchen.
 
 | Role | Person | Engine work | Hand-in work | TODO |
 | --- | --- | --- | --- | --- |
-| A: Lead | @ReaperOAK | Page search and ranking, roles, logins, speed | Benchmark runs, final run, repo made public | [A-lead.md](todo/A-lead.md) |
-| B: Extraction | _unassigned_ | Slices, tables, PDFs, charts, injection safety | Demo video | [B-extraction.md](todo/B-extraction.md) |
-| C: Sources | _unassigned_ | Slice order, direct sources, freshness, multi-step questions | Produck, write-up, diagram | [C-sources-handin.md](todo/C-sources-handin.md) |
+| A: Lead | Owais Ahmed Khan, @ReaperOAK | Page search and ranking, roles, logins, speed | Benchmark runs, final run, repo made public | [A-lead.md](todo/A-lead.md) |
+| B: Extraction | Rahul Singh, @InMostCalmness-Rahul | Slices, tables, PDFs, charts, injection safety | Demo video | [B-extraction.md](todo/B-extraction.md) |
+| C: Sources | Sonia Rawat, @Sonia-Rawat | Slice order, direct sources, freshness, multi-step questions | Produck, write-up, diagram | [C-sources-handin.md](todo/C-sources-handin.md) |
+
+B and C may swap roles before they start. Change this table if you do.
 
 ## Your first 15 minutes
+
+0. Accept the GitHub invitation to the repo.
 
 1. Read [ARCHITECTURE.md](ARCHITECTURE.md), then your TODO file.
 2. Set up with the [README](../README.md). Get your own Tavily key with the organizers' code, and put it in `.env`.

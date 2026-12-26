@@ -6,3 +6,4 @@ logs/
 .pytest_cache/
 .models/
 logs.txt
+.cache/

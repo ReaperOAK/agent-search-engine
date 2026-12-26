@@ -1,5 +1,6 @@
-"""Primary-source lookups that need no key: SEC filings, US case law and the ACL Anthology."""
-import json, re
+"""Primary-source lookups that need no key: SEC filings, US case law, the ACL Anthology and software release notes."""
+import asyncio, json, re
+from datetime import date, timedelta
 
 SEC = "https://www.sec.gov"
 
@@ -29,6 +30,8 @@ async def sec(fetcher, query):
         key = " ".join(name)
         if key and f" {key} " in q and (best is None or len(key) > len(best[0])):
             best = (key, c)
+    if not best:  # a filing index lists IBM under its full name
+        best = next(((c["ticker"], c) for c in companies.values() if len(c["ticker"]) > 2 and re.search(rf"\b{re.escape(c['ticker'])}\b", query)), None)
     if not best:
         return []
     cik = best[1]["cik_str"]
@@ -55,7 +58,12 @@ async def sec(fetcher, query):
         hits = exact or [h for h in hits if h[0][:4] == str(int(want[:4]) + 1)]
     out = []
     for report, filed, acc, main in sorted(hits, reverse=True)[:2]:
-        out.append({"url": f"{SEC}/Archives/edgar/data/{cik}/{acc.replace('-', '')}/{main}", "title": f"{subs['name']} Form {form} for the period ended {report}",
+        folder = f"{SEC}/Archives/edgar/data/{cik}/{acc.replace('-', '')}"
+        if form == "10-K":  # some companies file the statements as an annual report beside a short form
+            files = {f["name"]: int(f["size"] or 0) for f in ((await load(fetcher, folder + "/index.json") or {}).get("directory", {}).get("item", [])) if re.search(r"\.html?$", f["name"]) and not f["name"].startswith("R")}
+            largest = max(files, key=files.get, default=main)
+            main = largest if files.get(largest, 0) > 2 * files.get(main, 0) else main
+        out.append({"url": f"{folder}/{main}", "title": f"{subs['name']} Form {form} for the period ended {report}",
                     "date": filed, "trust": 0.99, "why": f"Original {form} filed with the SEC on {filed}.", "text": query, "primary": 2})
     return out
 
@@ -88,12 +96,86 @@ async def anthology(fetcher, query):
     years = sorted({int(y) for y in re.findall(rf"/volumes/(\d{{4}})\.{venue}-(?:long|main)/", page.text)}, reverse=True)
     asked = [int(y) for y in re.findall(r"\b(20\d\d)\b", query)]
     years = [y for y in years if y in asked] or years[:2]
+    if EARLIER.search(query):
+        years = years[1:2] + years[:1] + years[2:]
     out = []
     for y in years[:3]:
         vol = "main" if f"/volumes/{y}.{venue}-main/" in page.text else "long"
         out.append({"url": f"https://aclanthology.org/{y}.{venue}-{vol}.0.pdf", "title": f"{m[1]} {y} proceedings, front matter", "date": None,
-                    "trust": 0.98, "why": f"Front matter of the {m[1]} {y} proceedings, with the chairs' acceptance counts.", "text": query, "primary": 2 - 0.1 * (years[0] - y)})
+                    "trust": 0.98, "why": f"Front matter of the {m[1]} {y} proceedings, with the chairs' acceptance counts.", "text": query, "primary": 2 - 0.1 * len(out)})
     return out
 
 
-CONNECTORS = (sec, case_law, anthology)
+EARLIER = re.compile(r"\b(?:previous|prior) to\b|\bsecond[- ](?:newest|latest)\b|\bbefore (?:the )?(?:most recent|newest|latest|last|that|it)\b|\bpreceding\b", re.I)
+EOL = "https://endoflife.date/api/v1/products/"
+# Where each project announces the first release of a series. {v} 3.4, {_} 3_4, {-} 3-4, {n} 34, {day} 2024/12/25
+ANNOUNCED = {
+    "go": ["https://go.dev/blog/go{v}"],
+    "ruby": ["https://www.ruby-lang.org/en/news/{day}/ruby-{-}-0-released/"],
+    "python": ["https://www.python.org/downloads/release/python-{n}0/"],
+    "django": ["https://docs.djangoproject.com/en/{v}/releases/{v}/"],
+    "nodejs": ["https://nodejs.org/en/blog/release/v{v}.0.0"],
+    "postgresql": ["https://www.postgresql.org/docs/release/{v}.0/"],
+    "rust": ["https://blog.rust-lang.org/{day}/Rust-{v}.0/", "https://blog.rust-lang.org/{day}/Rust-{v}.0.html"],
+    "kubernetes": ["https://kubernetes.io/blog/{day}/kubernetes-v{-}-release/"],
+    "php": ["https://www.php.net/releases/{_}_0.php"],
+    "sqlite": ["https://www.sqlite.org/releaselog/{_}_0.html"],
+}
+
+
+def newest_first(names):
+    return sorted(names, key=lambda n: [int(x) for x in re.findall(r"\d+", n)], reverse=True)
+
+
+async def sqlite_series(fetcher):
+    """SQLite's own chronology: its lifecycle data only knows major versions."""
+    page = await fetcher.get("https://www.sqlite.org/chronology.html", render=False)
+    rows = re.findall(r"(\d{4}-\d\d-\d\d)(?:(?!\d{4}-\d\d-\d\d)[\s\S]){0,400}?>\s*(\d+\.\d+)\.0\s*<", page.text)
+    return [{"name": v, "releaseDate": d} for d, v in rows]
+
+
+async def releases(fetcher, query):
+    """Official notes for the first release of the newest series, or the one before it, on the date asked about."""
+    if not re.search(r"\breleas|\bLTS\b|\bversions?\b|\bstable\b", query, re.I):
+        return []
+    products = (await load(fetcher, EOL) or {}).get("result", [])
+    hits = [(len(n), p) for p in products for n in [p["label"], *p["aliases"], p["name"]]
+            if re.search(rf"(?<![\w.-]){re.escape(n)}(?![\w-])", query, 0 if len(n) < 4 or n == p["label"] else re.I)]
+    if not hits:
+        return []
+    product = max(hits, key=lambda x: x[0])[1]
+    name = product["name"]
+    series = await sqlite_series(fetcher) if name == "sqlite" else (await load(fetcher, EOL + name + "/") or {}).get("result", {}).get("releases", [])
+    from extract import iso
+    asked = re.search(r"\b(?:as of|on|at|by|before) ([A-Z][a-z]+\.? \d{1,2},? \d{4}|\d{4}-\d\d-\d\d)", query)
+    day = asked and iso(asked[1]) or date.today().isoformat()
+    line = re.search(r"\b(\d+)\.x\b", query)
+    exact = {r["name"] for r in series if re.search(rf"(?<![\d.]){re.escape(r['name'])}(?![\d]|\.\d)", query)}
+    series = [r for r in series if r.get("releaseDate") and r["releaseDate"] <= day and (not line or r["name"].split(".")[0] == line[1])
+              and (not re.search(r"\bLTS\b", query) or r.get("isLts") or (r.get("ltsFrom") or "9") <= day)]
+    by_name = {r["name"]: r for r in series if not exact or r["name"] in exact}
+    order = newest_first(by_name)[:2]
+    if EARLIER.search(query):
+        order.reverse()
+
+    async def notes(v):
+        r = by_name[v]
+        first = date.fromisoformat(r["releaseDate"])
+        shapes = ANNOUNCED.get(name, [])
+        urls = [u.format(v=v, _=v.replace(".", "_"), n=v.replace(".", ""), day=(first + timedelta(d)).strftime("%Y/%m/%d"), **{"-": v.replace(".", "-")})
+                for u in shapes for d in ((0, 1, -1) if "{day}" in u else (0,))]
+        latest = r.get("latest") or {}
+        if not shapes and latest.get("name") and latest["name"] in (latest.get("link") or ""):
+            urls += [latest["link"].replace(latest["name"], x) for x in (f"{v}.0", v, f"{v}.0.0")]
+        got = await asyncio.gather(*(fetcher.get(u, render=False) for u in urls), return_exceptions=True)
+        return next((p.url for p in got if not isinstance(p, Exception) and p.status == 200), None), r["releaseDate"]
+
+    out = []
+    for v, (url, when) in zip(order, await asyncio.gather(*map(notes, order))):
+        if url:
+            out.append({"url": url, "title": f"{product['label']} {v} first release", "date": when, "trust": 0.97,
+                        "why": f"Official notes for the first release of {product['label']} {v}.", "text": query, "primary": 2 - 0.1 * len(out)})
+    return out
+
+
+CONNECTORS = (sec, case_law, anthology, releases)
