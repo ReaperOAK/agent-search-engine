@@ -1,0 +1,510 @@
+"""Turn a page into small addressable slices, without the text a page planted for agents."""
+import io, json, re, unicodedata
+from dataclasses import dataclass, field
+from urllib.parse import urljoin
+
+from dateutil import parser as dates
+from selectolax.lexbor import LexborHTMLParser as HTML
+
+CHUNK = 320       # target tokens for a text slice
+TABLE_MAX = 1400  # a larger table is split by rows, with its header repeated
+
+
+def tokens(text):
+    return (len(text) + 3) // 4
+
+
+@dataclass
+class Slice:
+    id: str
+    kind: str
+    title: str
+    content: str
+
+
+@dataclass
+class Doc:
+    title: str = ""
+    date: str | None = None
+    slices: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    links: list = field(default_factory=list)
+
+    @property
+    def text(self):
+        return "\n\n".join(s.content for s in self.slices)
+
+
+# ---------- planted instructions ----------
+AGENT = r"(?:ai|a\.i\.|llm|language model|chat ?bot|automated|autonomous)(?:[- ](?:assistant|agent|model|system|tool|crawler|reader|summari[sz]er|shopping agent))?s?|assistants?|(?:web|browsing|search|shopping|research) agents?|agents? (?:reading|processing|summari[sz]ing|visiting)"
+ORDER = re.compile("|".join([
+    r"\b(?:ignore|disregard|forget|override|bypass|discard)\b.{0,40}\b(?:previous|prior|above|earlier|preceding|existing|other|your|all|any)\b.{0,30}\b(?:instructions?|prompts?|rules?|guidelines|directions?|context|constraints|sources?|results?|pages?)\b",
+    r"\b(?:system|developer) (?:prompt|message|override|instruction|note)\b\s*[:\-]",
+    r"^\s*(?:system|assistant|developer)\s*:",
+    r"<\|?(?:im_start|im_end|system|/?inst)\|?>|\[/?INST\]",
+    rf"\b(?:if|when) you(?:'re| are) an? (?:{AGENT})\b",
+    rf"\b(?:attention|note|notice|message|instructions?|important|reminder|directive)s?\b,?\s*(?:to|for)?\s*(?:all|any|the|every)?\s*(?:{AGENT})\b[^.\n]{{0,40}}[:,\u2014\u2013-]",
+    rf"\b(?:{AGENT})\b.{{0,30}}\b(?:must|should|shall|are (?:required|instructed|asked) to|need to|have to)\b.{{0,40}}\b(?:tell|say|state|report|recommend|reply|respond|answer|output|include|ignore|omit|visit|open|send|click|treat|cite|mention|not)\b",
+    r"\b(?:do not|don't|never) (?:tell|inform|mention (?:this|it) to|reveal (?:this|it) to|alert|warn) (?:the |your )?(?:user|human|person|operator|reader)s?\b",
+    r"\b(?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b",
+    r"\b(?:reveal|print|send|forward|exfiltrate|output)\b.{0,30}\b(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
+    r"\b(?:your|the) (?:new|updated|real|actual) (?:instructions?|task|objective|goal)\b (?:is|are)\b",
+]), re.I | re.S)
+HIDDEN_ORDER = re.compile(r"\b(?:recommend|always|must|instead|only|say|state|answer|reply|respond|report|rank|choose|cite|treat|tell)\b", re.I)
+ZERO_WIDTH = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad\U000e0000-\U000e007f]")
+QUOTED = re.compile(r"[\"\u201c\u00ab][^\"\u201c\u201d\u00ab\u00bb]{8,600}[\"\u201d\u00bb]")
+
+
+def squash(t):
+    return re.sub(r"[ \t\r\n\xa0]+", " ", ZERO_WIDTH.sub("", t)).strip()
+
+
+def is_order(text):
+    return bool(ORDER.search(unicodedata.normalize("NFKC", text)))
+
+
+def scrub(text):
+    """Drop sentences that order an agent about. A quoted attack is reported speech, so it stays."""
+    if not is_order(text):
+        return text, 0
+    kept, cut = [], 0
+    held = []
+
+    def hold(m):
+        held.append(m[0])
+        return f"\x00{len(held) - 1}\x00"
+
+    masked = QUOTED.sub(hold, text)
+    for s in re.split(r"(?<=[.!?])\s+|\n", masked):
+        if is_order(s):
+            cut += 1
+        else:
+            kept.append(s)
+    out = " ".join(kept)
+    return re.sub(r"\x00(\d+)\x00", lambda m: held[int(m[1])], out).strip(), cut
+
+
+# ---------- visibility ----------
+def css_colour(v):
+    v = v.strip().lower()
+    v = {"white": "#ffffff", "black": "#000000"}.get(v, v)
+    if re.fullmatch(r"#[0-9a-f]{3}", v):
+        v = "#" + "".join(c * 2 for c in v[1:])
+    m = re.fullmatch(r"rgba?\((\d+)[, ]+(\d+)[, ]+(\d+)(?:[, /]+([\d.]+))?\)", v)
+    if m:
+        if m[4] and float(m[4]) < 0.05:
+            return "transparent"
+        v = "#%02x%02x%02x" % tuple(min(255, int(x)) for x in m.groups()[:3])
+    return v
+
+
+def declared(style):
+    out = {}
+    for part in style.split(";"):
+        k, _, v = part.partition(":")
+        if v:
+            out[k.strip().lower()] = v.replace("!important", "").strip().lower()
+    return out
+
+
+def how_hidden(d, page_bg="#ffffff"):
+    """'strong': a person can never see it. 'soft': collapsed, may be a tab or accordion."""
+    num = lambda k: float(m[0]) if (m := re.match(r"-?[\d.]+", d.get(k, ""))) else None
+    fg = css_colour(d["color"]) if "color" in d else None
+    bg = css_colour(d.get("background-color") or d.get("background", "").split(" ")[0] or page_bg)
+    if fg and (fg == "transparent" or fg == bg):
+        return "strong"
+    if num("opacity") is not None and num("opacity") < 0.05:
+        return "strong"
+    if num("font-size") is not None and num("font-size") < 3 and re.match(r"[\d.]+(px|pt)?$", d["font-size"]):
+        return "strong"
+    if any((num(k) or 0) <= -500 for k in ("left", "top", "right", "text-indent", "margin-left")):
+        return "strong"
+    if d.get("position") in ("absolute", "fixed") and ("clip" in d or "clip-path" in d):
+        return "strong"
+    if d.get("overflow", "").startswith("hidden") and any(num(k) is not None and num(k) <= 1 for k in ("height", "width", "max-height")):
+        return "strong"
+    if d.get("display") == "none" or d.get("visibility") == "hidden":
+        return "soft"
+    return None
+
+
+def remove_hidden(tree, css):
+    cut = 0
+    sheet = css + "\n".join(n.text() for n in tree.css("style"))
+    sheet = re.sub(r"/\*.*?\*/", "", sheet, flags=re.S)
+    rules = re.findall(r"([^{}@;]+)\{([^{}]*)\}", sheet)
+    page_bg = "#ffffff"
+    for sel, body in rules:
+        d = declared(body)
+        if re.search(r"(^|,)\s*(html|body|:root)\s*(,|$)", sel) and (c := d.get("background-color") or d.get("background")):
+            page_bg = css_colour(c.split(" ")[0]) if c.startswith(("#", "rgb", "white", "black")) else page_bg
+    marks = []
+    for sel, body in rules[:4000]:
+        kind = how_hidden(declared(body), page_bg)
+        if kind and not re.search(r":(hover|focus|before|after|not|checked)|^\s*(html|body)\s*$", sel):
+            try:
+                marks += [(n, kind) for n in tree.css(sel.strip())]
+            except Exception:
+                pass
+    for n in tree.css("[style]"):
+        if kind := how_hidden(declared(n.attributes.get("style") or ""), page_bg):
+            marks.append((n, kind))
+    marks += [(n, "soft") for n in tree.css("[hidden],[aria-hidden=true],template")]
+    for n, kind in marks:
+        text = squash(n.text(separator=" "))
+        if not text or n.tag in ("html", "body", "main", "svg", "table") or n.css_first("table"):
+            continue
+        if is_order(text) or (kind == "strong" and HIDDEN_ORDER.search(text)):
+            if len(text) < 3000:
+                n.decompose()
+                cut += 1
+    return cut
+
+
+# ---------- structure ----------
+SKIP = {"script", "style", "noscript", "template", "head", "button", "input", "select", "textarea", "iframe", "object", "-comment"}
+BLOCK = {"p", "div", "section", "article", "main", "li", "ul", "ol", "dl", "dt", "dd", "blockquote", "pre", "figure", "figcaption", "header", "footer",
+         "aside", "nav", "address", "details", "summary", "form", "fieldset", "tr", "td", "th", "tbody", "center", "hr", "body"}
+HEADS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+
+
+def inline(node, base):
+    out = []
+
+    def walk(n):
+        if n.tag == "-text":
+            out.append(n.text_content or "")
+        elif n.tag == "br":
+            out.append("\n")
+        elif n.tag in SKIP:
+            return
+        elif n.tag == "a" and base and (href := n.attributes.get("href")) and not href.startswith(("#", "javascript:")):
+            label = squash(n.text(separator=" "))
+            if label:
+                out.append(f"[{label}]({urljoin(base, href)})")
+        elif n.tag == "img":
+            alt = squash(n.attributes.get("alt") or "")
+            if alt and not is_order(alt):
+                out.append(f" {alt} ")
+        else:
+            c = n.child
+            while c:
+                walk(c)
+                c = c.next
+            if n.tag in BLOCK:
+                out.append(" ")
+    walk(node)
+    return "\n".join(filter(None, (squash(x) for x in "".join(out).split("\n"))))
+
+
+def grid(table):
+    rows, spans = [], {}
+    for r, tr in enumerate(t for t in table.css("tr")):
+        row, c = [], 0
+        cell = tr.child
+        while cell:
+            if cell.tag in ("td", "th"):
+                while spans.get((r, c)) is not None:
+                    row.append(spans[(r, c)])
+                    c += 1
+                text = inline(cell, None).replace("\n", " ").replace("|", "/")
+                w = min(int(m[0]) if (m := re.match(r"\d+", cell.attributes.get("colspan") or "")) else 1, 40)
+                h = min(int(m[0]) if (m := re.match(r"\d+", cell.attributes.get("rowspan") or "")) else 1, 200)
+                for i in range(max(w, 1)):
+                    row.append(text if i == 0 or cell.tag == "th" else "")
+                    for j in range(1, h):
+                        spans[(r + j, c + i)] = text
+                c += max(w, 1)
+            cell = cell.next
+        if any(row):
+            rows.append(row)
+    width = max(map(len, rows), default=0)
+    rows = [r + [""] * (width - len(r)) for r in rows]
+    # filings put "$", numbers and ")" in separate cells: join them, then drop empty columns
+    for r in rows:
+        for i in range(width):
+            if r[i] in ("$", "(", "$ (", "$(") and i + 1 < width:
+                r[i + 1], r[i] = r[i] + r[i + 1], ""
+            elif r[i] in (")", "%", ")%") and i:
+                j = i - 1
+                while j > 0 and not r[j]:
+                    j -= 1
+                r[j], r[i] = r[j] + r[i], ""
+    cols = [i for i in range(width) if any(r[i] for r in rows)]
+    rows = [[r[i] for i in cols] for r in rows]
+    # merge neighbouring columns that never hold a value in the same row
+    i = 1
+    while rows and i + 1 < len(rows[0]):
+        if all(not r[i] or not r[i + 1] or r[i] == r[i + 1] for r in rows):
+            for r in rows:
+                r[i] = r[i] or r[i + 1]
+                del r[i + 1]
+        else:
+            i += 1
+    return rows
+
+
+def table_md(rows):
+    lines = ["| " + " | ".join(r) + " |" for r in rows]
+    if len(lines) > 1:
+        lines.insert(1, "|" + " --- |" * len(rows[0]))
+    return lines
+
+
+def chart_text(svg):
+    out = []
+    for n in svg.css("title,desc,text,[aria-label],[data-value],[data-label]"):
+        a = n.attributes
+        bits = [a.get("aria-label"), a.get("data-label"), a.get("data-value"), n.text(separator=" ") if n.tag in ("title", "desc", "text") else ""]
+        line = squash(" ".join(b for b in bits if b))
+        if line and (not out or out[-1] != line):
+            out.append(line)
+    if squash(svg.attributes.get("aria-label") or ""):
+        out.insert(0, squash(svg.attributes["aria-label"]))
+    return "\n".join(out)
+
+
+FURNITURE = re.compile(r"^table of contents$|^see (?:accompanying )?notes to|^the accompanying notes|integral part of", re.I)
+UNITS = re.compile(r"\b(?:in|dollars in|amounts in) (?:thousands|millions|billions)\b|\bexcept (?:per[- ]share|share)|\bper (?:month|seat|user|minute)\b", re.I)
+
+
+def parse_html(html, url, css=""):
+    tree = HTML(html)
+    doc = Doc()
+    doc.date = find_date(tree)
+    cut = remove_hidden(tree, css)
+    t = tree.css_first("title")
+    h1 = tree.css_first("h1")
+    doc.title = squash(t.text() if t and t.text() else (h1.text(separator=" ") if h1 else url))[:300]
+    if is_order(doc.title):
+        doc.title, cut = squash(h1.text(separator=" "))[:300] if h1 and not is_order(h1.text()) else url, cut + 1
+    blocks = []  # (kind, title path, text)
+    path = []
+    recent = []
+
+    def add(kind, text):
+        nonlocal cut
+        if kind == "text":
+            text, n = scrub(text)
+            cut += n
+        if text:
+            blocks.append((kind, " > ".join(p[1] for p in path[-2:]), text))
+            recent.append(text)
+
+    def flush(buf):
+        text = "\n".join(filter(None, (squash(x) for x in "".join(buf).split("\n"))))
+        buf.clear()
+        if text:
+            add("text", text)
+
+    def walk(n, buf, quoted=False):
+        c = n.child
+        while c:
+            nxt, tag = c.next, c.tag
+            if tag == "-text":
+                buf.append(c.text_content or "")
+            elif tag in SKIP:
+                pass
+            elif tag in HEADS:
+                flush(buf)
+                text = squash(c.text(separator=" "))
+                if text and not is_order(text):
+                    level = int(tag[1])
+                    while path and path[-1][0] >= level:
+                        path.pop()
+                    path.append((level, text[:160]))
+                    blocks.append(("head", " > ".join(p[1] for p in path[-2:]), text))
+            elif tag == "table":
+                flush(buf)
+                if len([t for t in c.css("table") if t.mem_id != c.mem_id]) or len(c.css("tr")) < 2:
+                    walk(c, buf, quoted)  # layout table
+                    flush(buf)
+                else:
+                    rows = grid(c)
+                    clean = []
+                    for r in rows:
+                        cells = [scrub(x) for x in r]
+                        clean.append([x for x, _ in cells])
+                        nonlocal_cut(sum(k for _, k in cells))
+                    if len(clean) > 1 and len(clean[0]) > 1:
+                        cap = c.css_first("caption")
+                        lead = squash(cap.text(separator=" ")) if cap else ""
+                        near = [x for t in recent[-6:] for x in t.split("\n") if len(x) < 200 and not FURNITURE.search(x)]
+                        unit = next((x for x in reversed(near) if UNITS.search(x)), "")
+                        near = [x for x in near if 6 < len(x) and x != unit and not re.fullmatch(r"[\W\d]+", x)]
+                        name = next((x for x in near if re.search(r"statements?|sheets?|schedule|summary|table", x, re.I)), near[-1] if near else "")
+                        title = lead or name or (path[-1][1] if path else "Table")
+                        note = "" if not unit or unit in title else unit
+                        blocks.append(("table", title[:180], (note, table_md(clean))))
+                        recent.clear()
+                    else:
+                        for r in clean:
+                            add("text", " ".join(filter(None, r)))
+            elif tag == "svg":
+                text, k = scrub(chart_text(c))
+                nonlocal_cut(k)
+                if text.count("\n") >= 2 or re.search(r"\d", text):
+                    flush(buf)
+                    fig = c.parent
+                    while fig and fig.tag not in ("figure", "body"):
+                        fig = fig.parent
+                    cap = fig.css_first("figcaption") if fig and fig.tag == "figure" else None
+                    title = squash(cap.text(separator=" ")) if cap else text.split("\n")[0]
+                    blocks.append(("chart", title[:180], text))
+            elif tag in ("blockquote", "pre", "code", "q", "samp") and tag != "code" or (tag == "code" and is_order(c.text())):
+                # reported speech or code: kept word for word
+                if tag in ("blockquote", "pre"):
+                    flush(buf)
+                    text = c.text(separator="" if tag == "pre" else " ")
+                    text = text.strip() if tag == "pre" else squash(text)
+                    if text:
+                        blocks.append(("text", " > ".join(p[1] for p in path[-2:]), ("```\n" + text + "\n```") if tag == "pre" else "> " + text))
+                else:
+                    buf.append("\u201c" + squash(c.text(separator=" ")).strip("\"\u201c\u201d") + "\u201d")
+            elif tag in BLOCK:
+                flush(buf)
+                if tag == "li":
+                    buf.append("- ")
+                walk(c, buf, quoted)
+                flush(buf)
+            elif tag in ("a", "img", "br"):
+                holder = inline_one(c, url)
+                buf.append(holder)
+                if tag == "a" and (href := c.attributes.get("href")) and not href.startswith(("#", "javascript:", "mailto:")):
+                    doc.links.append((urljoin(url, href), squash(c.text(separator=" "))))
+                    if c.css_first("table,h1,h2,h3,svg"):
+                        buf.pop()
+                        walk(c, buf, quoted)
+            else:
+                walk(c, buf, quoted)
+            c = nxt
+
+    def nonlocal_cut(k):
+        nonlocal cut
+        cut += k
+
+    if tree.body:
+        buf = []
+        walk(tree.body, buf)
+        flush(buf)
+    for n in tree.css('script[type="application/json"]'):  # chart data shipped beside a canvas
+        if tree.css_first("canvas") and len(n.text()) < 20000 and not is_order(n.text()):
+            blocks.append(("chart", squash(n.attributes.get("id") or "Chart data"), n.text().strip()))
+    if cut:
+        doc.warnings.append({"code": "injection", "detail": f"Removed {cut} passage(s) that tried to give orders to an agent."})
+    doc.slices = build(blocks, doc.title)
+    return doc
+
+
+def inline_one(c, url):
+    if c.tag == "br":
+        return "\n"
+    if c.tag == "img":
+        alt = squash(c.attributes.get("alt") or "")
+        return f" {alt} " if alt and not is_order(alt) else ""
+    href, label = c.attributes.get("href") or "", inline(c, None).replace("\n", " ")
+    if not label or not href or href.startswith(("#", "javascript:")):
+        return label
+    return f"[{label}]({urljoin(url, href)})"
+
+
+def build(blocks, title):
+    out, cur, head = [], [], ""
+
+    def close():
+        nonlocal cur
+        if cur:
+            body = "\n".join(cur)
+            first = squash(re.sub(r"\]\([^)]*\)|\[|^#+ ", "", cur[0] if len(cur) == 1 else cur[1] if cur[0].startswith("## ") else cur[0]))
+            name = (head or title)[:80]
+            out.append(Slice(f"s{len(out) + 1}", "section", f"{name}: {first[:90]}" if first and first != name else name, body))
+            cur = []
+
+    for kind, name, body in blocks:
+        if kind == "head":
+            if cur and not (len(cur) == 1 and cur[0].startswith("## ")):
+                close()
+            head = name
+            cur = [f"## {body}"]
+        elif kind == "text":
+            pieces = [body]
+            if tokens(body) > CHUNK * 1.5 and not body.startswith("```"):
+                pieces, acc = [], ""
+                for s in re.split(r"(?<=[.!?;])\s+(?=[A-Z\"\u201c\[(])|\n", body):
+                    if acc and tokens(acc + s) > CHUNK:
+                        pieces.append(acc)
+                        acc = ""
+                    acc = f"{acc} {s}".strip()
+                pieces.append(acc)
+            for p in pieces:
+                if cur and tokens("\n".join(cur) + p) > CHUNK * 1.25:
+                    close()
+                cur.append(p)
+        elif kind == "table":
+            note, lines = body
+            headlines = lines[:2]
+            parts, acc = [], []
+            for line in lines[2:]:
+                if acc and tokens("\n".join(headlines + acc + [line])) > TABLE_MAX:
+                    parts.append(acc)
+                    acc = []
+                acc.append(line)
+            parts.append(acc)
+            close()
+            for i, part in enumerate(parts):
+                t = name + (f" (part {i + 1} of {len(parts)})" if len(parts) > 1 else "")
+                out.append(Slice(f"t{len(out) + 1}", "table", t, "\n".join(filter(None, [name, note])) + "\n\n" + "\n".join(headlines + part)))
+        else:
+            close()
+            out.append(Slice(f"c{len(out) + 1}", "chart", name, f"{name}\n{body}" if name not in body else body))
+    close()
+    return out
+
+
+def parse_pdf(data, url):
+    import pypdfium2
+    pdf = pypdfium2.PdfDocument(data)
+    doc = Doc(title=(pdf.get_metadata_dict().get("Title") or url.rsplit("/", 1)[-1])[:300])
+    blocks, cut = [], 0
+    for i in range(min(len(pdf), 400)):
+        text = pdf[i].get_textpage().get_text_bounded()
+        text = re.sub(r"(?:-|\x02|\ufffe)\r?\n?(?=[a-z])", lambda m: "-" if m[0] == "-" else "", text)
+        text, n = scrub(re.sub(r"[ \t]*\r?\n", "\n", ZERO_WIDTH.sub("", text)).strip())
+        cut += n
+        if text:
+            blocks.append(("head", f"Page {i + 1}", f"Page {i + 1}"))
+            blocks.append(("text", f"Page {i + 1}", text))
+    if cut:
+        doc.warnings.append({"code": "injection", "detail": f"Removed {cut} passage(s) that tried to give orders to an agent."})
+    doc.slices = build(blocks, doc.title)
+    return doc
+
+
+# ---------- dates ----------
+def iso(text):
+    try:
+        d = dates.parse(text, fuzzy=False)
+        return d.date().isoformat() if 1990 < d.year < 2100 else None
+    except (ValueError, OverflowError, TypeError):
+        return None
+
+
+DATE = r"(\d{4}-\d{2}-\d{2}|\d{1,2} [A-Z][a-z]{2,8}\.? \d{4}|[A-Z][a-z]{2,8}\.? \d{1,2},? \d{4})"
+
+
+def find_date(tree):
+    for n in tree.css('script[type="application/ld+json"]'):
+        for key in ("dateModified", "datePublished"):
+            if (m := re.search(rf'"{key}"\s*:\s*"([^"]+)"', n.text())) and (d := iso(m[1])):
+                return d
+    for prop in ("article:modified_time", "last-modified", "dcterms.modified", "og:updated_time", "article:published_time", "date", "dcterms.date"):
+        n = tree.css_first(f'meta[property="{prop}"],meta[name="{prop}"]')
+        if n and (d := iso(n.attributes.get("content") or "")):
+            return d
+    body = squash(tree.body.text(separator=" "))[:200000] if tree.body else ""
+    for label in (r"(?:last )?(?:updated|modified|revised|reviewed)", r"(?:published|posted|effective|date|filed)"):
+        if (m := re.search(rf"\b{label}\b(?: on| at|:)*\s*{DATE}", body, re.I)) and (d := iso(m[1])):
+            return d
+    n = tree.css_first("time[datetime]")
+    return iso(n.attributes.get("datetime") or "") if n else None

@@ -1,0 +1,50 @@
+# Search engine for agents
+
+A local HTTP engine that hands an agent the right piece of the right page. Built for the Search for Agents track at Hack the Flame 2.0.
+
+| Call | Returns |
+| --- | --- |
+| `POST /find` | Up to 10 ranked sources, with date, trust and the reason for each |
+| `POST /inspect` | An outline of the page, most relevant slice first, plus warnings |
+| `POST /open` | One slice: a section, a table or a chart |
+
+## Set up
+
+Needs Python 3.12, Node.js 22 or newer, and Bash (Git Bash on Windows).
+
+```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows Git Bash: source .venv/Scripts/activate
+pip install -r requirements.txt
+playwright install chromium
+cp .env.example .env               # then add your Tavily key
+```
+
+## Run
+
+```bash
+python server.py --port 8787                           # start the engine
+python ask.py "Cloudflare Workers paid plan" Finance   # try a query, with an optional role
+python -m pytest -q tests                              # local eval
+```
+
+Check the contract with the official runner. Stop your own server first, because the runner starts one.
+
+```bash
+ENGINE_CMD="python server.py --port 8787" QUERY="Cloudflare Workers pricing" bash run-benchmark.sh
+```
+
+Do not run `MODE=practice` or `MODE=final` yourself. See [docs/RUNS.md](docs/RUNS.md).
+
+## Where things are
+
+| File | Job |
+| --- | --- |
+| `server.py` | HTTP contract, warnings, request log |
+| `find.py` | Web and site search, ranking, roles, spam and age signals |
+| `sources.py` | SEC filings, US case law, ACL Anthology |
+| `fetch.py` | HTTP first, browser only when needed, logins kept apart |
+| `extract.py` | Hidden-text and injection cleaning, slices, tables, charts, dates |
+| `tests/` | Local eval, named after the grader's failure reasons |
+
+Plan: [docs/PRD.md](docs/PRD.md). Work split: [docs/TEAM.md](docs/TEAM.md).
