@@ -19,6 +19,7 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 | 5 | 26 Dec, 18:10 | 0a0f2ec | 48 of 55 | 1,312 | Laureates, Python proposals and official sites found directly; reference pages first for role searches | 7 failed: 5 `missing_fact`, 2 `wrong_source` |
 | 6 | 26 Dec, 18:32 | 838de80 | 51 of 55 | 756 | Each page's own address, no copies next to the source, short fact boxes kept whole | 4 failed: 3 `missing_fact`, 1 `wrong_source` |
 | 7 | 26 Dec, 19:05 | 3f70bc5 | 49 of 55 | 699 | Sentences that answer, one copy of each page, slow official sites kept | 6 failed: 3 `wrong_source`, 2 `wrong_order`, 1 `missing_fact` |
+| 8 | 26 Dec, 19:16 | f699aa8 | 52 of 55 | 728 | The version asked for wins, a page beats its text copy, the plain fact leads | 3 failed: 2 `missing_fact`, 1 `wrong_source` |
 
 ## What we learned
 
@@ -49,5 +50,7 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 - The plain-text copy of a page took the place of the page itself. The page now wins.
 
 Two older tasks moved from `missing_fact` to `wrong_source` or `wrong_order`, so the grader now finds the facts. For run 8, the page that is about the thing asked comes before a page that only mentions it, a page we could not read in time no longer comes first, and a laureate's biography is offered next to the facts page.
+
+**Run 8.** The bridge task and the Cloud Run task passed for the first time. One task broke: `/inspect` is not told who is asking, so the server remembers the role from `/find`. Finance ranked the price page first and engineering ranked it second, and the later search overwrote the earlier one. The page now keeps the role that ranked it best.
 
 After run 3 the organizers added 15 practice tasks, so later runs are out of 55. The new ones ask about RFCs, Python proposals, IANA registries, PostgreSQL, AWS Lambda, Google Cloud Run and Nobel laureates.

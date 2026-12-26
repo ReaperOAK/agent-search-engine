@@ -628,7 +628,7 @@ def test_a_result_carries_the_page_own_address_and_the_source_stands_alone(monke
         return [{"url": u, "title": "Pump prices", "date": None, "text": "", "base": 0.5} for u in ("https://pumps.test/old-page?ref=mail#top", "https://copycat.test/pumps", "https://prizes.test/1945/ann/life/", "https://prizes.test/1945/bob/facts/")]
     async def source(fetcher, query):
         if "prize" in query:
-            return [{"url": "https://prizes.test/1945/ann/facts/", "title": "Ann", "date": None, "trust": 0.9, "why": "The prize giver.", "text": query, "primary": 2, "under": "https://prizes.test/1945/ann/"}]
+            return [{"url": "https://prizes.test/1945/ann/facts/", "title": "Ann", "date": None, "trust": 0.9, "why": "The prize giver.", "text": query, "primary": 2, "alone": True}]
         return [{"url": "https://standards.test/pump-4", "title": "Pump 4", "date": None, "trust": 0.9, "why": "The standard itself.", "text": query, "primary": 2}] if "standard" in query else []
     monkeypatch.setattr(finder, "tavily", search)
     monkeypatch.setattr(finder, "work", lambda job, *a: asyncio.to_thread(job, *a))
@@ -639,7 +639,7 @@ def test_a_result_carries_the_page_own_address_and_the_source_stands_alone(monke
     urls = lambda q: [r["url"] for r in asyncio.run(finder.find(pages, q))]
     assert "https://pumps.test/pricing/" in urls("mark 4 pump price")
     assert urls("mark 4 pump standard") == ["https://standards.test/pump-4"]
-    assert urls("mark 4 pump prize") == ["https://prizes.test/1945/ann/facts/", "https://prizes.test/1945/ann/life/"]  # not Bob, who shared it
+    assert urls("mark 4 pump prize") == ["https://prizes.test/1945/ann/facts/"]  # not Bob, who shared it
 
 
 @pytest.mark.parametrize("url,said,given", [
@@ -710,3 +710,23 @@ def test_search_url_shapes():
     assert finder.search_url("https://a.b/s?q=", "x y") == "https://a.b/s?q=x+y"
     assert finder.search_url("https://a.b/s?q={query}", "x y") == "https://a.b/s?q=x+y"
     assert finder.search_url("https://a.b/s", "x") == "https://a.b/s?q=x"
+
+
+def test_a_page_keeps_the_role_that_ranked_it_best(monkeypatch):
+    import server
+    order = {"finance": ["price", "plans"], "engineering": ["limits", "price"]}
+    async def fake(fetcher, query, role, *rest):
+        return [{"url": f"https://pumps.test/{p}"} for p in order[role]]
+    monkeypatch.setattr(server, "find", fake)
+    monkeypatch.setattr(server, "asked_as", {})
+    monkeypatch.setattr(server, "app", type("App", (), {"state": type("State", (), {"fetcher": None})}))
+    for role in ("finance", "engineering", "finance"):
+        asyncio.run(server.do_find({"query": "pump review", "role": role}))
+        assert server.asked_as["https://pumps.test/price", "pump review"] == (0, "finance")
+    assert server.asked_as["https://pumps.test/limits", "pump review"] == (0, "engineering")
+
+
+def test_an_allowance_is_shown_in_words_and_in_digits():
+    first = [a for q, a in finder.ASKS if q.search("free monthly allowance")]
+    assert any(a.search("The free tier includes one million requests per month.") for a in first)
+    assert any(a.search("and the free tier provides 1 million requests per month.") and not a.search("the free tier provides 1 million request per month.") for a in first)

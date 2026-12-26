@@ -19,7 +19,7 @@ from find import OLD, find, focus, rank_slices, read, role_terms, warm_up
 
 LOG = os.path.join(HERE, "logs", "requests.jsonl")
 docs = {}
-asked_as = {}  # URL to the role it was found for: /inspect does not say who is asking
+asked_as = {}  # URL and query to (place, role) of the search that ranked the page best: /inspect does not say who is asking
 OUTLINE = 1  # besides the best passages; the agent pays for every line it reads
 SMALL = 2000  # tokens; a page this small is listed whole
 
@@ -105,14 +105,16 @@ async def do_find(body):
     results = await find(app.state.fetcher, query, role, fresh, body.get("source"), body.get("account"))
     if len(asked_as) > 500:
         asked_as.clear()
-    asked_as.update({(r["url"], query): role for r in results if role})
+    for place, r in enumerate(results if role else []):
+        if place <= asked_as.get((r["url"], query), (place,))[0]:  # finance found it first, engineering found it third: it is finance's page
+            asked_as[r["url"], query] = place, role
     return {"results": results}
 
 
 async def do_inspect(body):
     doc = await load(text_field(body, "url"), body.get("account"))
     query = body.get("query") or doc.title
-    role = asked_as.get((body["url"].strip(), query))
+    role = asked_as.get((body["url"].strip(), query), (0, None))[1]
     if role:
         query = f"{query} {role_terms(role)[0]}"
     ranked = await asyncio.to_thread(rank_slices, query, doc.slices, 20 if sum(extract.tokens(s.content) for s in doc.slices) < SMALL else OUTLINE)

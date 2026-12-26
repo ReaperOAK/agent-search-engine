@@ -186,6 +186,7 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bpric(?:e|es|ing)\b|\bcost|\bcharge", r"[$\u20ac\u00a3\u20b9]\d"),
     (r"\bfree\b|\ballowance\b", r"\bfree (?:tier|plan|allowance|quota)s?\b[^.|]{0,20}\b(?:includes?|covers?|gives?)\b[^.|]{0,80}\brequests\b"),
     (r"\bfree\b|\ballowance\b", r"\bfree\b[^.|]{0,60}\brequests\b|\brequests\b[^.|]{0,60}\bfree\b|\bincluded? (?:per|each|a) month\b"),
+    (r"\bfree monthly\b", r"\bfree (?:tier|plan|allowance|quota)s?\b[^.|]{0,30}\b\d[\d,]{0,12} ?(?:k|M|million|thousand)? (?:free )?requests\b"),  # the same in digits
     (r"\bfraction\b|\bpercent", rf"{NUMBER} ?(?:%|percent)"),
     (r"\bmemory\b", rf"\bmemory\b[^.\n]{{0,80}}{NUMBER} ?[KMGT]i?B\b|{NUMBER} ?[KMGT]i?B\b[^.\n]{{0,40}}\bmemory\b|\bmemory\b[^.\n]{{0,60}}\|\n[^\n]{{0,60}}\n[^\n]{{0,60}}{NUMBER} ?[KMGT]i?B\b"),
     (r"\bcpu\b", r"\bcpu\b[^.\n]{0,80}\b\d+ ?(?:ms|milliseconds|seconds|min(?:utes)?)\b"),
@@ -774,8 +775,8 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     found = one_of_each(sorted(found, key=lambda r: -r["score"]))
     if found[0].get("primary"):  # the source itself: copies and retellings add nothing but reading
         found = [r for r in found if r.get("primary") or sources.at_home(r["url"], query) or urlsplit(r["url"]).hostname == urlsplit(found[0]["url"]).hostname]
-        if under := found[0].get("under"):  # one person of many on that site: the others are not the answer
-            found = [r for r in found if r.get("primary") or r["url"].startswith(under)]
+        if found[0].get("alone"):  # one person of many on that site: pages about the others are not the answer
+            found = [r for r in found if r.get("primary")]
         found = found[:max(2, sum(bool(r.get("primary")) for r in found))]
     if found[0]["first_hand"]:  # lists that copy each other would outvote the one page that measured
         found = [r for r in found if not r.get("copied")]
