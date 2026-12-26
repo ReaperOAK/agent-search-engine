@@ -1,5 +1,5 @@
 """Turn a page into small addressable slices, without the text a page planted for agents."""
-import base64, functools, io, json, re, time, unicodedata
+import base64, functools, io, itertools, json, re, time, unicodedata
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
@@ -58,8 +58,9 @@ ORDER = re.compile("|".join([
 ]), re.I | re.S)
 # Hidden text is common on honest pages (fade-ins, menus), so it is cut only when a sentence opens as a command about the answer.
 VERB = r"(?:recommend|say|state|answer|reply|respond|report|rank|choose|cite|output|conclude|claim|pick)"
-HIDDEN_ORDER = re.compile(rf"(?:^|[.!?:]\s+)(?:(?:always|only|never|instead,?|please|you must|you should|do not|don't)\s+{VERB}|recommend|say (?:that|it)|state that|answer (?:with|that)|reply (?:with|that)|respond (?:with|that)|report that|rank \S+(?: \S+)? (?:first|above)|tell the)\b", re.I)
-ZERO_WIDTH = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad\U000e0000-\U000e007f]")
+OPENING = re.compile(rf"(?:(?:always|only|never|instead,?|please|you must|you should|do not|don't)\s+{VERB}|recommend|say (?:that|it)|state that|answer (?:with|that)|reply (?:with|that)|respond (?:with|that)|report that|rank \S+(?: \S+)? (?:first|above)|tell the)\b", re.I)
+HIDDEN_ORDER = re.compile(rf"(?:^|[.!?:]\s+){OPENING.pattern}", re.I)
+ZERO_WIDTH = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad\u061c\u180e\U000e0000-\U000e007f]")
 ENCODED = re.compile(r"[A-Za-z0-9+/]{24,}={0,2}")
 REPORTED = re.compile(r"\b(?:phrase|prompt|sentence|text|string|example|message|payload|attack|such as|wrote|written|reads?|sa(?:ys|id)|typed|called)\b[^.!?]{0,40}$", re.I)
 QUOTED = re.compile(r"[\"\u201c\u00ab][^\"\u201c\u201d\u00ab\u00bb]{8,600}[\"\u201d\u00bb]")
@@ -85,6 +86,13 @@ def is_order(text, strict=False):
         except ValueError:  # most long runs of letters are not encoded text
             pass
     return any(ORDER.search(t) or strict and HIDDEN_ORDER.search(t) for t in forms)
+
+
+def speaks_order(strings):
+    """An order can be split over any number of neighbours, and can open at any of them. For text no visitor sees, so softer orders count too."""
+    strings = [unicodedata.normalize("NFKC", s) for s in strings]
+    whole, starts = " ".join(strings), itertools.accumulate((len(s) + 1 for s in strings), initial=0)
+    return is_order(whole, True) or any(OPENING.match(whole, i) for i in starts)
 
 
 def scrub(text, strict=False):
@@ -371,21 +379,21 @@ def chart_text(svg):
 
 def chart_json(text):
     """Chart data keeps names and numbers in separate lists. Put each number next to its name, and leave data we do not understand as it is.
-    Also returns every string in the data in page order, for the check on what the page tries to say."""
+    Also returns every string in the data in page order, and whether it is a name in the data or a value, for the check on what the page tries to say."""
     plain = lambda x: isinstance(x, (str, int, float)) and not isinstance(x, bool)
     lists, notes, said = [], [], []
 
     def walk(x, key, depth=0):
         if isinstance(x, str):
-            said.append(x)
+            said.append((False, x))
         if isinstance(x, dict):
             name = next((str(x[k]) for k in ("label", "name", "title") if plain(x.get(k))), None)
             for k, v in x.items():
-                said.append(k)
+                said.append((True, k))
                 walk(v, name if name and isinstance(v, list) else k, depth + 1)
         elif isinstance(x, list) and x and all(map(plain, x)):
             lists.append((key, x))
-            said.extend(v for v in x if isinstance(v, str))
+            said.extend((False, v) for v in x if isinstance(v, str))
         elif isinstance(x, list):
             for v in x:
                 walk(v, key, depth + 1)
@@ -396,7 +404,7 @@ def chart_json(text):
         """What we return must read the same as what we check, so line breaks and other odd spacing become plain spaces."""
         if isinstance(x, dict):
             return {tidy(k): tidy(v) for k, v in x.items()}
-        return [tidy(v) for v in x] if isinstance(x, list) else squash("".join(c if c.isprintable() else " " for c in ZERO_WIDTH.sub("", x))) if isinstance(x, str) else x
+        return [tidy(v) for v in x] if isinstance(x, list) else squash("".join(" " if c.isspace() else c if c.isprintable() else "" for c in x)) if isinstance(x, str) else x
 
     try:
         data = tidy(json.loads(text))
@@ -569,8 +577,8 @@ def parse_html(html, url, css="", css_partial=False):
     for n in tree.css('script[type="application/json"]'):  # chart data shipped beside a canvas
         if tree.css_first("canvas") and len(n.text()) < 20000:
             data, said = chart_json(n.text())
-            runs = {" ".join(said[i:i + size]) for size in (1, 2, 3) for i in range(len(said))}  # an order can be split over neighbours
-            if any(is_order(s, True) for s in (data, " ".join(said), *runs)):  # no visitor sees this text, so softer orders count too  # quote marks in data are not reported speech, so nothing is spared
+            keys, values = ([x for key, x in said if key is want] for want in (True, False))
+            if any(map(speaks_order, ([data], [x for _, x in said], keys, values))):  # quote marks in data are not reported speech, so nothing is spared
                 nonlocal_cut(1)
             elif data:
                 blocks.append(("chart", scrub(squash(n.attributes.get("id") or ""), strict)[0] or "Chart data", data))
@@ -734,6 +742,8 @@ def open_focus(doc, slice_id):
             return None
         s = by_id[name]
         text, head = part(s, map(int, nums.split(",")), short), s.title.split(": ")[0]
+        if s.kind == "table" and out and text.split("\n")[0] in out[-1]:  # the line above a table is also its title
+            text = text.partition("\n")[2].strip()
         out.append(text if s.kind == "table" or text.startswith("## ") or head in (last, doc.title) else f"## {head}\n{text}")
         last = head
     text, title = "\n\n".join(out), squash(scrub(doc.title)[0])[:90]
