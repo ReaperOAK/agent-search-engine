@@ -665,7 +665,8 @@ def open_focus(doc, slice_id):
         text, head = part(s, map(int, nums.split(",")), short), s.title.split(": ")[0]
         out.append(text if s.kind == "table" or text.startswith("## ") or head in (last, doc.title) else f"## {head}\n{text}")
         last = head
-    return "\n\n".join(out)
+    text, title = "\n\n".join(out), squash(scrub(doc.title)[0])[:90]
+    return text if re.split(r" [|\u2013\u2014-] ", title)[0].lower() in text.lower() else f"# {title}\n\n{text}"  # a piece on its own must say what it is about
 
 
 def parse_pdf(data, url):

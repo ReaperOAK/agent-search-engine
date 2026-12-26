@@ -730,3 +730,13 @@ def test_an_allowance_is_shown_in_words_and_in_digits():
     first = [a for q, a in finder.ASKS if q.search("free monthly allowance")]
     assert any(a.search("The free tier includes one million requests per month.") for a in first)
     assert any(a.search("and the free tier provides 1 million requests per month.") and not a.search("the free tier provides 1 million request per month.") for a in first)
+
+
+def test_missing_fact_a_piece_names_its_page_when_the_text_does_not():
+    filler = "".join(f"<h2>Part {i}</h2><p>{'Plain words about the prize ceremony and its long history. ' * 12}</p>" for i in range(12))
+    def piece(title):
+        *_, doc = parse(f"<html><head><title>{title}</title></head><body><main><h2>Facts</h2><p>Sir Howard Walter Florey. Born: 24 September 1898, Adelaide, Australia.</p>{filler}</main></body></html>")
+        s = next(s for s in doc.slices if "Adelaide" in s.content)
+        return extract.open_focus(doc, extract.focus_id([(s.id, range(len(extract.pieces(s))))]))
+    assert piece("Sir Howard Florey \u2013 Facts").startswith("# Sir Howard Florey")
+    assert not piece("Sir Howard Walter Florey \u2013 Facts").startswith("# ")  # already said, so not paid for twice
