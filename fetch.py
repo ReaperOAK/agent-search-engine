@@ -11,7 +11,7 @@ from selectolax.lexbor import LexborHTMLParser as HTML
 from extract import SHEET_END
 
 UA = "agent-search-engine/1.0"
-MAX_BYTES = 40_000_000
+MAX_BYTES = 80_000_000
 ALLOW_PRIVATE = os.environ.get("ALLOW_PRIVATE") == "1"  # local tests only
 
 

@@ -971,3 +971,36 @@ def test_merged_table_headers_keep_numbers_with_names(html, row_name, column_nam
     assert column_name in table.content
     assert value in table.content
     assert codes == []
+
+
+def test_wrong_value_a_statement_beats_the_index_that_points_to_it():
+    index = "<table><tr><th></th><th>Page</th></tr><tr><td>Consolidated Balance Sheets</td><td>66</td></tr><tr><td>Notes to Consolidated Financial Statements</td><td>70</td></tr></table>"
+    equity = "<h2>Statements of Equity</h2><table><tr><th></th><th>Total</th></tr><tr><td>Balance, January 1, 2023</td><td>76,804</td></tr><tr><td>Net sales</td><td>5</td></tr></table>"
+    balance = "<h2>Financial position</h2><table><tr><th>In millions</th><th>2023</th><th>2022</th></tr><tr><td>Total current assets</td><td>19,240</td><td>20,411</td></tr><tr><td>Total assets</td><td>87,296</td><td>86,381</td></tr></table>"
+    filler = "<p>" + "The company sells pumps in many places. " * 60 + "</p>"
+    got = first_slice(f"<h1>Report</h1>{index}{filler}{equity}{filler}{balance}{filler}", "Pump Co Form 10-K Consolidated Balance Sheets total assets January 1 2023")
+    assert "87,296" in got and "| 66 |" not in got and "76,804" not in got
+
+
+def test_missing_fact_rows_with_optional_words_in_brackets_are_named_rows():
+    rows = "".join(f"<tr><td>{n}</td><td>{b} bytes</td><td>{'some longer words about this kind of value ' * 4}</td></tr>" for n, b in (("timestamp [ (p) ] [ without time zone ]", 8), ("date", 4), ("interval [ fields ] [ (p) ]", 16), ("money", 9)))
+    got = first_slice(f"<h1>Types</h1><p>{'Plain words. ' * 200}</p><table><tr><th>Name</th><th>Storage size</th><th>About</th></tr>{rows}</table>", "storage size table timestamp date interval")
+    assert "16 bytes" in got and "8 bytes" in got and "4 bytes" in got and "9 bytes" not in got
+
+
+def test_wrong_source_the_report_for_the_day_asked(monkeypatch):
+    days = ["2023-01-29", "2022-01-30", "2021-01-31", "2020-02-02"]
+    recent = {"form": ["10-K"] * 4, "reportDate": days, "filingDate": days, "accessionNumber": [f"0-{d}" for d in days], "primaryDocument": [f"r{d}.htm" for d in days]}
+    saved = Saved({f"{sources.SEC}/files/company_tickers.json": json.dumps({"0": {"title": "Pump Depot, Inc.", "ticker": "PMPD", "cik_str": 7}}),
+                   "https://data.sec.gov/submissions/CIK0000000007.json": json.dumps({"name": "Pump Depot", "filings": {"recent": recent, "files": []}})})
+    ask = lambda q: [r["url"].rsplit("/", 1)[1] for r in asyncio.run(sources.sec(saved, q))]
+    assert ask("Pump Depot FY2021 Form 10-K Consolidated Balance Sheets January 30 2022 January 31 2021") == ["r2022-01-30.htm"]
+    assert ask("Pump Depot FY2021 Form 10-K Consolidated Balance Sheets January 30, 2022") == ["r2022-01-30.htm"]
+
+
+def test_wrong_source_a_recent_opinion_is_found_by_its_docket_number():
+    cases = [{"name": "Pump v. United States", "docket_number": "16-402", "citation": {"volume": "585", "page": None}}, {"name": "Valve v. Ohio", "docket_number": "16-9", "citation": {"volume": "585", "page": None}}]
+    saved = Saved({"https://api.oyez.org/cases?per_page=0&filter=term:2017": json.dumps(cases)})
+    ask = lambda q: [r["url"] for r in asyncio.run(sources.case_law(saved, q))]
+    assert ask("Pump v. United States, 585 U.S. 296 (2018) majority opinion search") == ["https://www.law.cornell.edu/supremecourt/text/16-402"]
+    assert ask("Hose v. United States, 585 U.S. 300 (2018) majority opinion") == []

@@ -41,7 +41,7 @@ async def sec(fetcher, query):
         return []
     batches = [subs["filings"]["recent"]]
     year = re.search(r"\b(?:FY|fiscal(?: year)?)?\s?((?:19|20)\d\d)\b", query)
-    ends = re.findall(r"([A-Z][a-z]+ \d{1,2}, \d{4})", query)
+    ends = re.findall(r"\b([A-Z][a-z]+ \d{1,2},? \d{4})\b", query)
     from extract import iso
     ends = sorted(filter(None, map(iso, ends)), reverse=True)
     want = ends[0] if ends else (year[1] if year else None)
@@ -54,7 +54,8 @@ async def sec(fetcher, query):
             if kind == form:
                 hits.append((b["reportDate"][i], b["filingDate"][i], b["accessionNumber"][i], b["primaryDocument"][i]))
     if want:
-        exact = [h for h in hits if h[0] == want] or [h for h in hits if h[0].startswith(want[:4])]
+        near = [h for h in hits if ends and h[0] and abs((date.fromisoformat(h[0]) - date.fromisoformat(want)).days) < 7]
+        exact = [h for h in hits if h[0] == want] or near or [h for h in hits if h[0].startswith(want[:4])]
         # a fiscal year may end early in the next calendar year
         hits = exact or [h for h in hits if h[0][:4] == str(int(want[:4]) + 1)]
     out = []
@@ -72,11 +73,28 @@ async def sec(fetcher, query):
 REPORTERS = {"f3d": "f3d", "f2d": "f2d", "us": "us", "fsupp": "f-supp", "fsupp2d": "f-supp-2d", "fsupp3d": "f-supp-3d", "f": "f", "sct": "s-ct"}
 
 
+async def recent_opinion(fetcher, query, vol):
+    """The Caselaw Access Project ends in 2019. Later Supreme Court opinions are filed under their docket number, which Oyez knows."""
+    year = re.search(r"\((?:[^()]{0,20} )?(20\d\d)\)", query)
+    parties = lambda t: set(words(t)) - SUFFIX - {"v", "of", "and"}
+    asked = parties(query)
+    for term in (int(year[1]) - 1, int(year[1])) if year else ():
+        for c in await load(fetcher, f"https://api.oyez.org/cases?per_page=0&filter=term:{term}") or []:
+            sides = [parties(x) for x in c["name"].split(" v. ")]
+            if str((c.get("citation") or {}).get("volume")) == vol and all(x & asked for x in sides) and re.fullmatch(r"[\w-]{3,12}", c.get("docket_number") or ""):
+                return [{"url": f"https://www.law.cornell.edu/supremecourt/text/{c['docket_number']}", "title": f"{c['name']}, No. {c['docket_number']}", "date": None, "trust": 0.95,
+                         "why": "Full text of the opinion, from Cornell's Legal Information Institute.", "text": query, "primary": 2}]
+    return []
+
+
 async def case_law(fetcher, query):
     out = []
     for vol, rep, page in re.findall(r"\b(\d{1,4}) ((?:F\.|U\.|S\.)[A-Za-z0-9. ]{0,12}?) (\d{1,5})\b", query)[:3]:
         slug = REPORTERS.get(re.sub(r"[^a-z0-9]", "", rep.lower()))
         if not slug:
+            continue
+        if slug == "us" and int(vol) > 572:
+            out += await recent_opinion(fetcher, query, vol)
             continue
         for c in await load(fetcher, f"https://static.case.law/{slug}/{vol}/CasesMetadata.json") or []:
             if any(x["cite"].split()[-1] == page and x["cite"].startswith(vol) for x in c["citations"]):
@@ -237,7 +255,7 @@ async def nobel(fetcher, query):
     fields = [k for k, pattern in PRIZES.items() if re.search(pattern, query, re.I)]
     person = re.search(r"\bborn\b|\bbirth|\bwoman\b|\bman\b", query, re.I)  # organizations are founded, not born
     pool = [x for x in _laureates if (not fields or any(f in x[2] for f in fields)) and not (person and "organization" in x[4])]
-    want = {stem(w) for w in words(query)} - {"nobel", "priz", "the", "of", "for", "and", "in", "born", "birth", "year", "laureate", "award", "co", "a", "an", "who"}
+    want = {stem(w) for w in words(query)} - {"nobel", "priz", "the", "of", "for", "and", "in", "born", "birth", "year", "laureate", "award", "co", "a", "an", "who"} - {stem(w) for f in fields for w in (f, f + "s")}
     weight = {w: math.log(len(pool) / n) for w in want if (n := sum(w in x[4] for x in pool))}
     first = re.search(r"\bfirst Nobel\b", query) and min((x[3] for x in pool), default=None)
     scored = sorted(((sum(weight[w] for w in weight if w in x[4]) + 3 * (x[3] == first), x) for x in pool), key=lambda x: -x[0])
@@ -249,7 +267,10 @@ CONNECTORS = (sec, case_law, anthology, releases, standards, nobel)
 
 # Where well-known products, projects and institutions publish. A name in an address proves nothing; this list does.
 HOMES = [(re.compile(rf"\b(?:{names})\b"), domain) for names, domain in [
-    ("AWS|Amazon Web Services", "aws.amazon.com"), ("Google Cloud|GCP|Cloud Run|BigQuery", "cloud.google.com"), ("Azure", "learn.microsoft.com"), ("Cloudflare", "cloudflare.com"),
+    ("AWS|Amazon Web Services|Amazon (?:S3|EC2|RDS|SQS|SNS|ECS|EKS|DynamoDB|Aurora|Redshift|CloudFront|Bedrock|SageMaker|Kinesis|API Gateway|ElastiCache|EventBridge)", "aws.amazon.com"),
+    ("Google Cloud|GCP|Cloud Run|BigQuery|Firestore|Pub/Sub|Cloud (?:Functions|Storage|SQL)", "cloud.google.com"), ("Firebase|Firestore", "firebase.google.com"), ("Supabase", "supabase.com"), ("Heroku", "heroku.com"),
+    ("DigitalOcean", "digitalocean.com"), ("Neon", "neon.com"), ("Render", "render.com"), ("Railway", "railway.com"), ("Twilio", "twilio.com"), ("Auth0", "auth0.com"), ("Datadog", "datadoghq.com"),
+    ("Snowflake", "snowflake.com"), ("Databricks", "databricks.com"), ("OpenAI", "openai.com"), ("Upstash", "upstash.com"), ("Elasticsearch|Elastic Cloud", "elastic.co"), ("Azure", "azure.microsoft.com"), ("Azure", "learn.microsoft.com"), ("Cloudflare", "cloudflare.com"),
     ("Vercel", "vercel.com"), ("Netlify", "netlify.com"), ("Fly\\.io", "fly.io"), ("Stripe", "stripe.com"), ("Docker", "docs.docker.com"), ("Kubernetes", "kubernetes.io"),
     ("GitHub", "docs.github.com"), ("GitLab", "docs.gitlab.com"), ("PostgreSQL|Postgres", "postgresql.org"), ("MySQL", "dev.mysql.com"), ("SQLite", "sqlite.org"), ("Redis", "redis.io"),
     ("MongoDB", "mongodb.com"), ("Django", "djangoproject.com"), ("Node\\.js", "nodejs.org"), ("React", "react.dev"), ("Rust", "rust-lang.org"), ("Go blog|Golang", "go.dev"),

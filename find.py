@@ -17,11 +17,22 @@ _ranker, _lock, _turns = None, threading.Lock(), threading.Semaphore(4)
 _pool, WORKERS = None, max(2, min(6, (os.cpu_count() or 4) // 2))
 
 
+def full_speed():
+    """Windows runs programs without a window in front at about half speed, to save power. A search engine never has one."""
+    if os.name != "nt":
+        return
+    import ctypes
+    kernel = ctypes.windll.kernel32
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    state = (ctypes.c_ulong * 3)(1, 1, 0)  # version 1, decide the execution speed ourselves, no slowing
+    kernel.SetProcessInformation(ctypes.c_void_p(kernel.GetCurrentProcess()), 4, ctypes.byref(state), ctypes.sizeof(state))
+
+
 async def work(job, *args):
     """Run slow Python in another process: threads would take turns on one core. A page that kills a worker never runs in this process."""
     global _pool
     for last in (False, True):
-        pool = _pool = _pool or ProcessPoolExecutor(WORKERS)
+        pool = _pool = _pool or ProcessPoolExecutor(WORKERS, initializer=full_speed)
         try:
             return await asyncio.get_running_loop().run_in_executor(pool, job, *args)
         except BrokenProcessPool:
@@ -33,6 +44,7 @@ async def work(job, *args):
 
 async def warm_up():
     """Start the workers and load the ranking model before the first request."""
+    full_speed()
     await asyncio.gather(*(work(time.sleep, 0.3) for _ in range(WORKERS)), asyncio.to_thread(rerank, "ready", ["ready"]))
 
 
@@ -175,6 +187,7 @@ NUMBER = r"(?<![\d.,])\d[\d.,]{0,20}"  # starts only where a number starts, and 
 ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bbirth|\bborn\b", r"\bborn\b[^.]{0,60}\b1\d{3}\b|\([^()]{0,160}\b1\d{3} ?[-\u2013] ?[^()]{0,24}\b[12]\d{3}\)|\bbirth\b[^.]{0,40}\b1\d{3}\b"),
     (r"\bnamesake|\bnamed? (?:for|after|is|to)\b|\borigin of name", r"\bnamed\b[^.]{0,30}\b(?:for|after|in honou?r)\b|\bhono(?:u)?rs?\b"),
+    (r"\bfound(?:ed|ing)|\bestablished", r"\| (?:Established|Founded|Formation|Formed|Inaugurated) \|[^|]{0,60}\b1?\d{3}\b"),
     (r"\bfound(?:ed|ing)|\bestablished", r"\b(?:founded|established)\b[^.]{0,60}\b1\d{3}\b"),
     (r"\bopen(?:ed|ing|s)?\b", r"\| Opened \|[^|]{0,60}\b(?:1[89]|20)\d\d\b"),
     (r"\bopen(?:ed|ing|s)?\b", r"\bopened (?:to|in|on)\b[^.]{0,60}\b(?:1[89]|20)\d\d\b"),
@@ -190,9 +203,11 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bfraction\b|\bpercent", rf"{NUMBER} ?(?:%|percent)"),
     (r"\bmemory\b", rf"\bmemory\b[^.\n]{{0,80}}{NUMBER} ?[KMGT]i?B\b|{NUMBER} ?[KMGT]i?B\b[^.\n]{{0,40}}\bmemory\b|\bmemory\b[^.\n]{{0,60}}\|\n[^\n]{{0,60}}\n[^\n]{{0,60}}{NUMBER} ?[KMGT]i?B\b"),
     (r"\bcpu\b", r"\bcpu\b[^.\n]{0,80}\b\d+ ?(?:ms|milliseconds|seconds|min(?:utes)?)\b"),
+    (r"\btechnical limits\b|\btime-?outs?\b", r"\b(?:time-?out|execution time|run ?time|duration)\b[^.\n]{0,80}\b\d+(?: ?(?:s|m|h|sec|min)|[ -](?:seconds?|minutes?|hours?|days?))\b"),
     (r"\bmanaged keys?\b", r"\b(?:can|may|prefer|optional\w{0,2}|instead)\b[^.]{0,80}\bcustomer[- ]managed\b|\bcustomer[- ]managed\b[^.]{0,80}\b(?:instead|optional\w{0,2}|if you)\b"),
     (r"\bencrypt", r"\bencrypt\w*\b[^.]{0,160}\bkeys?\b"),
     (r"\bexcept(?:ion)?s?\b|\bforbid|\bprohibit|\bmust not\b", r"\bmust not\b|\b(?:is|are) not (?:allowed|permitted)\b|\bunless\b"),
+    (r"\bruntime version", r"\b[A-Z]\w+-Version:?\s+\d+\.\d+"),  # the header of a proposal
     (r"\bversions?\b", r"\b(?:since|starting with|starting from|as of|from|in)\b[^.\n]{0,30}\b\d+\.\d+\b"),
     (r"\bpatch(?:es|ing)?\b|\bvulnerabilit", r"\bpatch\w*\b[^.]{0,120}\b\d+ (?:hours?|days?)\b"),
     (r"\bisolat", r"\bisolat\w+[^.]{0,120}\b(?:process|memory|tenants?|customers?|other|each|separate)\b"),
@@ -224,20 +239,29 @@ def narrow(query, title):
     return " ".join(kept) if len(content_words(" ".join(kept))) >= 2 else query
 
 
+DAY = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2},? \d{4}\b")  # a date in the question names a column, not a row
+POINTER = re.compile(r"^\W*(?:[a-z]+ )*(?:balance sheets?|statements? of|notes to|report of)\b.*\|\s*(?:F-)?\d{1,3}\s*\|\s*$", re.I)  # "Consolidated Balance Sheets | 66" says where, not what
+
+
 def rows_for(query, s, page=""):
     """The rows whose label the query names, with the heading each row sits under, and how well they fit."""
     lines = extract.pieces(s)
-    head, want, about = extract.table_head(lines), set(content_words(query)), set(content_words(page))
-    scored, group = [], None
+    head, want, about = extract.table_head(lines), set(content_words(DAY.sub(" ", query))), set(content_words(page))
+    scored, group, literal = [], None, False
+    plain = lambda t: " ".join(re.findall(r"[a-z]+", t.lower()))
+    said = f" {plain(query)} "
     for i in range(head, len(lines)):
         cells = [c.strip() for c in lines[i].split("|")[1:-1]]
         label = extract.label_of(lines[i])[:300]
-        words = set(content_words(re.sub(r"\([^()]{0,200}\)", " ", label)))
+        words = set(content_words(re.sub(r"\[[^\[\]]{0,200}\]", " ", re.sub(r"\([^()]{0,200}\)", " ", label))))
+        if POINTER.match(lines[i]):
+            continue
         if not any(re.search(r"\d", c) for c in cells if c != label):
             group = i if label else group
             continue
         hit = words & want
         if hit:
+            literal = literal or len(words) > 1 and f" {plain(label)} " in said  # "Total assets", as asked
             scored.append((len(hit) / len(words), len(hit), i, group, frozenset(words - about)))
     sure = [x for x in scored if x[0] >= 0.6] or [x for x in scored if x[0] >= 0.3]
     if not sure:
@@ -246,7 +270,7 @@ def rows_for(query, s, page=""):
     # a column the query names by its short form (GF, EPS) and a longer table both speak for this one
     short = set(re.findall(r"\b[A-Z]{2,5}\b", query)) & set(re.findall(r"\b[A-Z]{2,5}\b", " ".join(lines[:head]))) - set(re.findall(r"\w+", page))
     named = len({x[4] for x in sure if x[0] == 1 and x[4]}) - 1  # several different rows named in full
-    worth = min(3, max(x[0] * x[1] for x in sure) + max(0, named)) + len(short) + 0.2 * math.log10(len(lines))
+    worth = min(3, max(x[0] * x[1] for x in sure) + max(0, named)) + len(short) + 0.5 * literal + 0.2 * math.log10(len(lines))
     return sorted({i for x in sure for i in (x[2], x[3]) if i is not None}), worth
 
 
@@ -278,7 +302,9 @@ def likely(query, doc, units):
     peak = max(lex) or 1
     asks = [a for q, a in ASKS if q.search(query)]
     lead = [s.id for s in doc.slices if s.kind == "section" and extract.tokens(s.content) > 60 and not BACK.search(s.title)][:3]
-    return [0.5 * x / peak + 0.5 * sum(bool(a.search(t[:4000])) for a in asks) - 0.5 * bool(BACK.search(s.title)) + 0.1 * (s.id in lead) for x, (s, _, _, t) in zip(lex, units)]
+    court = re.search(r"\bmajority\b|\bopinion of the court\b|\bholding\b", query, re.I) and not re.search(r"\bdissent|\bconcur", query, re.I)
+    aside = lambda s: BACK.search(s.title) or court and re.match(r"(?:.* > )?(?:dissent|concur)", s.title, re.I)  # not what the court held
+    return [0.5 * x / peak + 0.5 * sum(bool(a.search(t[:4000])) for a in asks) - 0.5 * bool(aside(s)) + 0.1 * (s.id in lead) for x, (s, _, _, t) in zip(lex, units)]
 
 
 def table_fit(query, doc):
@@ -310,7 +336,7 @@ def focus(query, doc, ranked, role=False):
     for s in doc.slices:
         if s.kind == "table" and not BACK.search(s.title):
             rows, worth = rows_for(query, s, doc.title)
-            fits.append((worth + 0.5 * (named_in(query, s) and not own.issuperset(content_words(s.title))) - 0.25 * place.get(s.id, 5), s, rows))
+            fits.append((worth + 1.5 * (named_in(query, s) and not own.issuperset(content_words(s.title))) - 0.25 * place.get(s.id, 5), s, rows))
     if fits and not role:
         worth, s, rows = max(fits, key=lambda x: x[0])
         if rows and (ranked[0].kind == "table" or worth > 1.9):
@@ -771,6 +797,10 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         r["why"] = (r.get("why") or "; ".join(["Covers the query"] + why) + ".")[:300]
         if versions & set(re.findall(r"/v?(\d+(?:\.\d+)*)(?=/)", urlsplit(r["url"]).path)):
             r["score"] += 0.3  # the version asked for
+        elif not r.get("primary") and re.search(r"/(?:[\w-]+@|v)?\d+\.\d+(?=/)", urlsplit(r["url"]).path):
+            r["score"] -= 0.4  # a page kept for a version nobody asked about
+        if query.isascii() and re.match(r"/(?!en\b)[a-z]{2}(?:-[a-z]{2,4})?/", urlsplit(r["url"]).path, re.I) and re.search(r"[^\x00-\u024f\u2000-\u2fff]{3}", r["title"]):
+            r["score"] -= 0.6  # a translation
         r["first_hand"], r["grams"] = bool(first and not spam), grams[i]
     found = one_of_each(sorted(found, key=lambda r: -r["score"]))
     if found[0].get("primary"):  # the source itself: copies and retellings add nothing but reading

@@ -20,6 +20,7 @@ from find import OLD, find, focus, rank_slices, read, role_terms, warm_up
 LOG = os.path.join(HERE, "logs", "requests.jsonl")
 docs = {}
 asked_as = {}  # URL and query to (place, role) of the search that ranked the page best: /inspect does not say who is asking
+ahead = set()  # downloads under way for pages we returned
 OUTLINE = 1  # besides the best passages; the agent pays for every line it reads
 SMALL = 2000  # tokens; a page this small is listed whole
 
@@ -96,6 +97,13 @@ async def load(url, account):
     return doc
 
 
+def read_ahead(url, account):
+    """An agent opens what we return, so download and parse it while the agent is still reading the results."""
+    task = asyncio.ensure_future(asyncio.wait_for(load(url, account), 55))
+    ahead.add(task)  # the event loop keeps only a weak reference
+    task.add_done_callback(lambda t: (ahead.discard(t), t.cancelled() or t.exception()))
+
+
 async def do_find(body):
     query = text_field(body, "query")
     fresh = body.get("freshness")
@@ -108,6 +116,8 @@ async def do_find(body):
     for place, r in enumerate(results if role else []):
         if place <= asked_as.get((r["url"], query), (place,))[0]:  # finance found it first, engineering found it third: it is finance's page
             asked_as[r["url"], query] = place, role
+    for r in results:
+        read_ahead(r["url"], body.get("account"))
     return {"results": results}
 
 
