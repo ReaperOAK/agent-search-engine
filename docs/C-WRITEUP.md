@@ -36,6 +36,8 @@ _To be written from the real build trace. Nothing is claimed here until it has h
 | 4 | 44 of 55 | 1,184 |
 | 5 | 48 of 55 | 1,312 |
 | 6 | 51 of 55 | 756 |
+| 8 | 52 of 55 | 728 |
+| 10 | 54 of 55 | 756 |
 
 These are practice runs. The final score goes here after the final run. [RUNS.md](RUNS.md) lists what failed each time and why.
 

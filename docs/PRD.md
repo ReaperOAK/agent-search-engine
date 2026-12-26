@@ -18,18 +18,19 @@ Win the track. That needs two things:
 
 ## Where the others are
 
-[Leaderboard](https://bench.hack.produck.dev/board/flame) at 19:03 IST, out of 55 tasks:
+[Leaderboard](https://bench.hack.produck.dev/board/flame) at 19:43 IST, out of 55 tasks:
 
 | Engine | Solved | Median tokens |
 | --- | --- | --- |
-| **Tiffin (us, run 6)** | **51** | **756** |
-| Horsepower | 49 | 1,292 |
+| **Tiffin (us, run 10)** | **54** | **756** |
+| Horsepower | 54 | 1,319 |
+| Ledger | 51 | 518 |
 | Flame Agent Search | 46 | 460 |
 
 What this tells us:
 
-- We lead by two tasks. Our open failures are role searches (blocker 9, 2 of 4) and multi-step questions (blocker 10, 7 of 9).
-- Flame Agent Search reached 46 with 460 tokens. Tokens decide a tie.
+- We share first place on tasks solved, with fewer tokens. Our only open failure is one role search (blocker 9, 3 of 4).
+- The practice board is nearly full, so questions we have not seen matter more now than the last practice task.
 - Every run is listed in [RUNS.md](RUNS.md).
 
 ## How we are scored

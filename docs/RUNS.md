@@ -20,6 +20,8 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 | 6 | 26 Dec, 18:32 | 838de80 | 51 of 55 | 756 | Each page's own address, no copies next to the source, short fact boxes kept whole | 4 failed: 3 `missing_fact`, 1 `wrong_source` |
 | 7 | 26 Dec, 19:05 | 3f70bc5 | 49 of 55 | 699 | Sentences that answer, one copy of each page, slow official sites kept | 6 failed: 3 `wrong_source`, 2 `wrong_order`, 1 `missing_fact` |
 | 8 | 26 Dec, 19:16 | f699aa8 | 52 of 55 | 728 | The version asked for wins, a page beats its text copy, the plain fact leads | 3 failed: 2 `missing_fact`, 1 `wrong_source` |
+| 9 | 26 Dec, 19:27 | f8298a4 | 53 of 55 | 756 | The role that ranked a page best stays with it, only the laureates asked for | 2 failed: 2 `missing_fact` |
+| 10 | 26 Dec, 19:39 | 75a40fa | 54 of 55 | 756 | Each piece names its page, more products in the release source (pull request 2) | 1 failed: 1 `missing_fact` |
 
 ## What we learned
 
@@ -52,5 +54,9 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 Two older tasks moved from `missing_fact` to `wrong_source` or `wrong_order`, so the grader now finds the facts. For run 8, the page that is about the thing asked comes before a page that only mentions it, a page we could not read in time no longer comes first, and a laureate's biography is offered next to the facts page.
 
 **Run 8.** The bridge task and the Cloud Run task passed for the first time. One task broke: `/inspect` is not told who is asking, so the server remembers the role from `/find`. Finance ranked the price page first and engineering ranked it second, and the later search overwrote the earlier one. The page now keeps the role that ranked it best.
+
+**Run 9.** Removing pages about other people changed the laureate task from `wrong_source` to `missing_fact`. The page title says "Sir Howard Florey" and the text says "Sir Howard Walter Florey". Our piece did not include the title.
+
+**Run 10.** A piece now starts with the page's title when the text does not contain it, and the laureate task passed. The last failure is one role search about AWS Lambda. As far as we can see, the three pages are right and the three facts are in the text we return, so we do not know yet which wording the grader wants.
 
 After run 3 the organizers added 15 practice tasks, so later runs are out of 55. The new ones ask about RFCs, Python proposals, IANA registries, PostgreSQL, AWS Lambda, Google Cloud Run and Nobel laureates.
