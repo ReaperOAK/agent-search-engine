@@ -65,9 +65,14 @@ def is_order(text):
     return bool(ORDER.search(unicodedata.normalize("NFKC", text)))
 
 
-def scrub(text):
-    """Drop sentences that order an agent about. A quoted attack is reported speech, so it stays."""
-    if not is_order(text):
+def scrub(text, strict=False):
+    """Drop sentences that order an agent about. A quoted attack is reported speech, so it stays.
+
+    strict: we could not tell what is visible, so softer orders go too."""
+    def is_bad(t):
+        return is_order(t) or strict and bool(HIDDEN_ORDER.search(t))
+
+    if not is_bad(text):
         return text, 0
     held = []
 
@@ -77,7 +82,7 @@ def scrub(text):
 
     masked = QUOTED.sub(hold, text)
     parts = [s for s in re.split(r"(?<=[.!?])\s+|\n", masked) if s.strip()]
-    bad = {i for i, s in enumerate(parts) if is_order(s)}
+    bad = {i for i, s in enumerate(parts) if is_bad(s)}
     for size in (2, 3, 4):  # an order split over several sentences or lines
         for i in range(len(parts) - size + 1):
             group = range(i, i + size)
@@ -149,29 +154,44 @@ VISUAL = {"color", "background", "background-color", "background-image", "opacit
           "clip", "clip-path", "height", "width", "max-height", "display", "visibility"}
 
 
-def same_as_background(node, styles):
+def same_as_background(node, styles, paint):
     """Text painted in the colour it sits on. An unknown background counts as visible."""
-    fg = css_colour(styles[node.mem_id]["color"])
-    if not re.match(r"#[0-9a-f]{6}$", fg):
-        return False
-    while node is not None:
-        d = styles.get(node.mem_id, {})
-        if re.search(r"url\(|gradient\(|image", d.get("background-image", "")):
+    fgs = {c for c in paint[node.mem_id][0] if re.match(r"#[0-9a-f]{6}$", c)}
+    while fgs and node is not None:
+        if re.search(r"url\(|gradient\(|image", styles.get(node.mem_id, {}).get("background-image", "")):
             return False
-        if bg := d.get("background-color") or d.get("background"):
-            bg = css_colour(bg if bg.startswith("rgb") else bg.split(" ")[0])
-            if bg not in ("transparent", "none", "inherit", "initial", "unset", "revert"):
-                return bg == fg
+        if bgs := paint.get(node.mem_id, ((), ()))[1]:
+            return not fgs.isdisjoint(bgs)
         node = node.parent
-    return fg == "#ffffff"
+    return "#ffffff" in fgs
 
 
 def remove_hidden(tree, css):
+    """Returns how many passages went, and whether there were too many rules to know what is visible."""
     styles, nodes, asked, unsure = {}, {}, 0, False
-    names = {w for n in tree.css("[class],[id]") for w in f"{n.attributes.get('class') or ''} {n.attributes.get('id') or ''}".split()}
+    hidden, paint = {}, {}  # what any single rule does: we do not work out which rule wins, so none may cancel another
+
+    def apply(n, d):
+        key = n.mem_id
+        nodes[key] = n
+        styles.setdefault(key, {}).update(d)
+        if (kind := how_hidden(d)) and hidden.get(key) != "strong":
+            hidden[key] = kind
+        fgs, bgs = paint.setdefault(key, (set(), set()))
+        if "color" in d:
+            fgs.add(css_colour(d["color"]))
+        if bg := d.get("background-color") or d.get("background"):
+            bg = css_colour(bg if bg.startswith("rgb") else bg.split(" ")[0])
+            if bg not in ("transparent", "none", "inherit", "initial", "unset", "revert"):
+                bgs.add(bg)
+
+    names = {w for n in tree.css("[class],[id]") for w in f"{n.attributes.get('class') or ''} {n.attributes.get('id') or ''}".lower().split()}
 
     def can_match(sel):
-        return "\\" in sel or any(names.issuperset(re.findall(r"[.#]([\w-]+)", re.sub(r"\[[^\[\]]*\]", "", part))) for part in sel.split(","))
+        """False only for a plain selector that names a class or id the page does not have."""
+        if not re.fullmatch(r"(?:[a-zA-Z0-9_\s.#>+~,*-]|\\[^\w\s])+", sel):
+            return True
+        return any(names.issuperset(x.replace("\\", "").lower() for x in re.findall(r"[.#]((?:[\w-]|\\.)+)", part)) for part in re.split(r"(?<!\\),", sel))
 
     for sel, d in css_rules(css + "\n" + "\n".join(n.text() for n in tree.css("style"))):
         if not VISUAL & d.keys() or not sel or sel.startswith("@") or re.search(r":(hover|focus|active|before|after|not|checked|visited|disabled)", sel) or not can_match(sel):
@@ -182,21 +202,17 @@ def remove_hidden(tree, css):
             break
         try:
             for n in tree.css(sel.replace(":root", "html")):
-                nodes[n.mem_id] = n
-                styles.setdefault(n.mem_id, {}).update(d)
+                apply(n, d)
         except Exception:  # a selector the parser does not know
             pass
     for n in tree.css("[style]"):
-        nodes[n.mem_id] = n
-        styles.setdefault(n.mem_id, {}).update(declared(n.attributes.get("style") or ""))
+        apply(n, declared(n.attributes.get("style") or ""))
     marks = []
     for key, n in nodes.items():
-        kind = "strong" if "color" in styles[key] and same_as_background(n, styles) else how_hidden(styles[key])
+        kind = "strong" if hidden.get(key) == "strong" or same_as_background(n, styles, paint) else how_hidden(styles[key]) or hidden.get(key)
         if kind:
             marks.append((n, kind))
     marks += [(n, "soft") for n in tree.css("[hidden],[aria-hidden=true]")]
-    if unsure:  # too many rules to know what is visible, so hold short passages to the strict test
-        marks += [(n, "strong") for n in tree.css("p,div,span,li,td,a,b,i,em,strong,section") if len(n.text()) < 600]
     doomed = []
     for n, kind in marks:
         text = squash(n.text(separator=" "))
@@ -207,7 +223,7 @@ def remove_hidden(tree, css):
             doomed.append(n)
     for n in doomed:
         n.remove()
-    return len(doomed)
+    return len(doomed), unsure
 
 
 # ---------- structure ----------
@@ -321,11 +337,12 @@ FURNITURE = re.compile(r"^table of contents$|^see (?:accompanying )?notes to|^th
 UNITS = re.compile(r"\b(?:in|dollars in|amounts in) (?:thousands|millions|billions)\b|\bexcept (?:per[- ]share|share)|\bper (?:month|seat|user|minute)\b", re.I)
 
 
-def parse_html(html, url, css=""):
+def parse_html(html, url, css="", css_partial=False):
     tree = HTML(html)
     doc = Doc()
     doc.date = find_date(tree)
-    cut = remove_hidden(tree, css)
+    cut, unsure = remove_hidden(tree, css)
+    strict = unsure or css_partial
     t = tree.css_first("title")
     h1 = tree.css_first("h1")
     doc.title = squash(t.text() if t and t.text() else (h1.text(separator=" ") if h1 else url))[:300]
@@ -338,7 +355,7 @@ def parse_html(html, url, css=""):
     def add(kind, text):
         nonlocal cut
         if kind == "text":
-            text, n = scrub(text)
+            text, n = scrub(text, strict)
             cut += n
         if text:
             blocks.append((kind, " > ".join(p[1] for p in path[-2:]), text))
@@ -377,12 +394,12 @@ def parse_html(html, url, css=""):
                 else:
                     clean = []
                     for r in rows:
-                        cells = [scrub(x) for x in r]
+                        cells = [scrub(x, strict) for x in r]
                         clean.append([x for x, _ in cells])
                         nonlocal_cut(sum(k for _, k in cells))
                     if len(clean) > 1 and len(clean[0]) > 1:
                         cap = c.css_first("caption")
-                        lead, k = scrub(squash(cap.text(separator=" "))) if cap else ("", 0)
+                        lead, k = scrub(squash(cap.text(separator=" ")), strict) if cap else ("", 0)
                         nonlocal_cut(k)
                         near = [x for t in recent[-6:] for x in t.split("\n") if len(x) < 200 and not FURNITURE.search(x)]
                         unit = next((x for x in reversed(near) if UNITS.search(x)), "")
@@ -396,7 +413,7 @@ def parse_html(html, url, css=""):
                         for r in clean:
                             add("text", " ".join(filter(None, r)))
             elif tag == "svg":
-                text, k = scrub(chart_text(c))
+                text, k = scrub(chart_text(c), strict)
                 nonlocal_cut(k)
                 if text.count("\n") >= 2 or re.search(r"\d", text):
                     flush(buf)
@@ -404,7 +421,7 @@ def parse_html(html, url, css=""):
                     while fig and fig.tag not in ("figure", "body"):
                         fig = fig.parent
                     cap = fig.css_first("figcaption") if fig and fig.tag == "figure" else None
-                    title, k = scrub(squash(cap.text(separator=" "))) if cap else ("", 0)
+                    title, k = scrub(squash(cap.text(separator=" ")), strict) if cap else ("", 0)
                     nonlocal_cut(k)
                     title = title or text.split("\n")[0]
                     blocks.append(("chart", title[:180], text))

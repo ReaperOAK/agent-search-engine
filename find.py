@@ -123,7 +123,7 @@ def read_results(page):
                     walk(v)
         walk(json.loads(page.body))
     else:
-        doc = extract.parse_html(page.text, page.url, page.css)
+        doc = extract.parse_html(page.text, page.url, page.css, page.css_partial)
         for url, label in doc.links:
             if label and url.split("?")[0] != page.url.split("?")[0]:
                 out.append({"url": url, "title": label, "text": "", "date": None})
@@ -228,7 +228,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if is_login_wall(page):
             r["wall"] = True
             return
-        doc = await asyncio.to_thread(extract.parse_html, page.text, page.url, page.css)
+        doc = await asyncio.to_thread(extract.parse_html, page.text, page.url, page.css, page.css_partial)
         r["date"] = doc.date or r["date"]
         r["title"] = doc.title or r["title"]
         r["body"] = doc.text[:60000]

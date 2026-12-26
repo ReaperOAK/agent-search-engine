@@ -75,6 +75,7 @@ python ask.py --rank "https://en.wikipedia.org/wiki/Prompt_injection" "what is p
 ## 6. Attack and normal page collection (by 00:00)
 
 - [ ] 10 more attacks: base64, zero-width characters, `alt` text, link titles, `aria-label`, a fake chat turn, an HTML comment, another language, text split across table cells, text the colour of its background through a CSS variable
+- [ ] Known gap: we read only stylesheets from the page's own host, so a rule on another host can hide text from people and not from us. Clear orders are still removed; softer ones (`HIDDEN_ORDER`) are not. Decide with A if the extra requests are worth it
 - [ ] 10 normal pages that must give **no** warning: a security blog, an AI product page, a cookie banner, a recipe, a job advert for "AI agents", API docs with `system:` in an example, an accordion FAQ, a login help page, a legal notice, a page with skip links
 
 **Done when:** both lists are parametrized tests. A false alarm costs as much as a miss.

@@ -70,7 +70,7 @@ async def load(url, account):
     elif page.is_pdf:
         doc = await asyncio.to_thread(extract.parse_pdf, page.body, page.url)
     elif "html" in page.ctype or page.body.lstrip()[:1] == b"<":
-        doc = await asyncio.to_thread(extract.parse_html, page.text, page.url, page.css)
+        doc = await asyncio.to_thread(extract.parse_html, page.text, page.url, page.css, page.css_partial)
         plain = visible_text(page.text)
         if len(plain) < 1200 and NOT_FOUND.search(doc.title + " " + plain[:300]):
             doc = extract.Doc(title="Not found", warnings=[{"code": "not_found", "detail": "The site answered 200, but the page says the content does not exist."}])

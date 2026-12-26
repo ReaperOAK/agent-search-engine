@@ -26,6 +26,7 @@ class Page:
     headers: dict = field(default_factory=dict)
     rendered: bool = False
     css: str = ""
+    css_partial: bool = False  # a stylesheet is missing, so we cannot be sure what is visible
 
     @property
     def is_pdf(self):
@@ -184,7 +185,7 @@ class Fetcher:
             except Exception as e:  # a failed render still leaves the plain page
                 page.headers["x-render-error"] = type(e).__name__
         if "html" in page.ctype and len(page.body) < 2_000_000:
-            page.css = await self.styles(page, account)
+            page.css, page.css_partial = await self.styles(page, account)
         return page
 
     async def login(self, account):
@@ -266,12 +267,13 @@ class Fetcher:
     async def styles(self, page, account):
         """Same-host stylesheets, needed to see which text a person could not see."""
         urls = [urljoin(page.url, n.attributes.get("href") or "") for n in HTML(page.text).css("link[rel~=stylesheet][href]")]
-        urls = [u for u in urls if origin(u) == origin(page.url)][:3]
+        urls = list(dict.fromkeys(u for u in urls if origin(u) == origin(page.url)))
 
         async def one(u):
             try:
                 r = await asyncio.wait_for(self.request("GET", u, account), 4)
-                return r.text if r.status == 200 and len(r.body) < 2_000_000 else ""
+                return (r.text[:2_000_000], len(r.text) > 2_000_000) if r.status == 200 else ("", r.status not in (404, 410))
             except Exception:
-                return ""
-        return "\n".join(await asyncio.gather(*map(one, urls)))
+                return "", True
+        got = await asyncio.gather(*map(one, urls[:8]))
+        return "\n".join(text for text, _ in got), len(urls) > 8 or any(cut for _, cut in got)
