@@ -69,7 +69,7 @@ async def load(url, account):
         raise Fail("blocked" if page.status in (403, 429) else "internal", f"The site answered {page.status}.")
     elif page.is_pdf:
         doc = await asyncio.to_thread(extract.parse_pdf, page.body, page.url)
-    elif "html" in page.ctype or page.body.lstrip()[:1] == b"<":
+    elif page.is_html:
         doc = await asyncio.to_thread(extract.parse_html, page.text, page.url, page.css, page.css_partial)
         plain = visible_text(page.text)
         if len(plain) < 1200 and NOT_FOUND.search(doc.title + " " + plain[:300]):

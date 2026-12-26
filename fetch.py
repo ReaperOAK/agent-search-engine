@@ -8,6 +8,8 @@ import httpcore
 import httpx
 from selectolax.lexbor import LexborHTMLParser as HTML
 
+from extract import SHEET_END
+
 UA = "agent-search-engine/1.0"
 MAX_BYTES = 40_000_000
 ALLOW_PRIVATE = os.environ.get("ALLOW_PRIVATE") == "1"  # local tests only
@@ -31,6 +33,10 @@ class Page:
     @property
     def is_pdf(self):
         return "pdf" in self.ctype or self.body[:5] == b"%PDF-"
+
+    @property
+    def is_html(self):
+        return "html" in self.ctype or not self.is_pdf and self.body.lstrip()[:1] == b"<"
 
     @property
     def text(self):
@@ -185,7 +191,7 @@ class Fetcher:
                 page = await self.render(page, account)
             except Exception as e:  # a failed render still leaves the plain page
                 page.headers["x-render-error"] = type(e).__name__
-        if "html" in page.ctype:
+        if page.is_html:
             page.css, page.css_partial = await self.styles(page, account)
         return page
 
@@ -269,6 +275,7 @@ class Fetcher:
         """Stylesheets, needed to see which text a person could not see. The login goes only to its own site."""
         urls = [urljoin(page.url, n.attributes.get("href") or "") for n in HTML(page.text).css("link[rel~=stylesheet][href]")]
         urls = list(dict.fromkeys(urls))
+        account = account if account_applies(page.url, account) else None  # another site's page must not send the login anywhere
 
         async def one(u):
             try:
@@ -277,4 +284,4 @@ class Fetcher:
             except Exception:
                 return "", True
         got = await asyncio.gather(*map(one, urls[:8]))
-        return "\n".join(text for text, _ in got), len(urls) > 8 or any(cut for _, cut in got)
+        return SHEET_END.join(text for text, _ in got), len(urls) > 8 or any(cut for _, cut in got)

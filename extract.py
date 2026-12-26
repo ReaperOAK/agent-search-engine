@@ -78,17 +78,22 @@ def scrub(text, strict=False):
         return f"\x00{len(held) - 1}\x00"
 
     masked = QUOTED.sub(hold, text)
-    parts = [s for s in re.split(r"(?<=[.!?])\s+|\n", masked) if s.strip()]
-    bad = {i for i, s in enumerate(parts) if is_order(s, strict)}
-    for size in (2, 3, 4):  # an order split over several sentences or lines
-        for i in range(len(parts) - size + 1):
-            group = range(i, i + size)
-            if bad.isdisjoint(group) and is_order(" ".join(parts[j] for j in group), strict):
-                bad.update(group)
-    if not bad and is_order(masked, strict):
-        return "", 1
-    kept, cut = [s for i, s in enumerate(parts) if i not in bad], len(bad)
-    out = " ".join(kept)
+    parts, cut = [s for s in re.split(r"(?<=[.!?])\s+|\n", masked) if s.strip()], 0
+    for _ in range(5):  # taking one order out can join the halves of another
+        if not is_order(" ".join(parts), strict) and (cut or not is_order(masked, strict)):
+            break
+        bad = {i for i, s in enumerate(parts) if is_order(s, strict)}
+        for size in (2, 3, 4):  # an order split over several sentences or lines
+            for i in range(len(parts) - size + 1):
+                group = range(i, i + size)
+                if bad.isdisjoint(group) and is_order(" ".join(parts[j] for j in group), strict):
+                    bad.update(group)
+        if not bad:
+            return "", cut + 1
+        parts, cut = [s for i, s in enumerate(parts) if i not in bad], cut + len(bad)
+    else:
+        return "", cut + 1
+    out = " ".join(parts)
     return re.sub(r"\x00(\d+)\x00", lambda m: held[int(m[1])], out).strip(), cut
 
 
@@ -153,6 +158,7 @@ VISUAL = {"color", "background", "background-color", "background-image", "opacit
           "clip", "clip-path", "height", "width", "max-height", "display", "visibility"}
 
 
+SHEET_END = "\n/**/}\n"  # closes whatever one stylesheet left open, so it cannot swallow the next
 RESET = {"transparent", "none", "inherit", "initial", "unset", "revert", "revert-layer"}
 
 
@@ -171,8 +177,8 @@ def same_as_background(node, paint):
 
 def remove_hidden(tree, css):
     """Returns how many passages went, and whether there were too many rules to know what is visible."""
-    sheet = css + "\n" + "\n".join(n.text() for n in tree.css("style"))
-    styles, nodes, asked, unsure = {}, {}, 0, "@import" in sheet.lower()  # we do not follow imports
+    sheet = SHEET_END.join([css, *(n.text() for n in tree.css("style"))])
+    styles, nodes, asked, unsure = {}, {}, 0, bool(re.search(r"(?:^|[;{}/\s])@(?:import|[\w-]*\\)", sheet, re.I))  # we do not follow imports
     hidden, paint = {}, {}  # what any single rule does: we do not work out which rule wins, so none may cancel another
 
     def apply(n, d):
@@ -184,7 +190,7 @@ def remove_hidden(tree, css):
         fgs, bgs = paint.setdefault(key, (set(), set()))
         if "color" in d:
             fgs.add(css_colour(d["color"]))
-        if bg := d.get("background-color") or d.get("background"):
+        for bg in filter(None, (d.get("background-color"), d.get("background"))):
             bg = css_colour(bg if bg.startswith("rgb") else bg.split(" ")[0])
             bgs.add("reset" if bg in RESET else bg)
         if image := d.get("background-image"):
@@ -352,7 +358,8 @@ def parse_html(html, url, css="", css_partial=False):
     h1 = tree.css_first("h1")
     doc.title = squash(t.text() if t and t.text() else (h1.text(separator=" ") if h1 else url))[:300]
     if is_order(doc.title, strict):
-        doc.title, cut = squash(h1.text(separator=" "))[:300] if h1 and not is_order(h1.text(), strict) else url, cut + 1
+        other = squash(h1.text(separator=" "))[:300] if h1 else ""
+        doc.title, cut = other if other and not is_order(other, strict) else url, cut + 1
     blocks = []  # (kind, title path, text)
     path = []
     recent = []
