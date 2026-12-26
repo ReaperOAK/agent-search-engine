@@ -8,8 +8,6 @@ We are three people: team **DHAKKANS**. Our engine is called **Tiffin**, because
 | B: Extraction | Rahul Singh, @InMostCalmness-Rahul | Slices, tables, PDFs, charts, injection safety | Demo video | [B-extraction.md](todo/B-extraction.md) |
 | C: Sources | Sonia Rawat, @Sonia-Rawat | Slice order, direct sources, freshness, multi-step questions | Produck, write-up, diagram | [C-sources-handin.md](todo/C-sources-handin.md) |
 
-B and C may swap roles before they start. Change this table if you do.
-
 ## Your first 15 minutes
 
 0. Accept the GitHub invitation to the repo.
