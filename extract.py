@@ -68,9 +68,11 @@ LINK = re.compile(r"\[((?:[^\[\]\n]|\[[^\[\]\n]{0,80}\]){0,500})\]\((?:[^()\s]|\
 
 def is_order(text, strict=False):
     """strict: we could not tell what is visible, so softer orders count too."""
-    text = unicodedata.normalize("NFKC", text)
-    # the agent may get this text without its link addresses, which can hold the halves of an order apart
-    return any(ORDER.search(t) or strict and HIDDEN_ORDER.search(t) for t in {text, LINK.sub(r"\1", text)})
+    # the agent may get this text without its link addresses, which can hold the halves of an order apart;
+    # normalizing can make or break a link, so links are taken out both before and after it
+    nfkc = functools.partial(unicodedata.normalize, "NFKC")
+    forms = {nfkc(text), nfkc(LINK.sub(r"\1", text)), LINK.sub(r"\1", nfkc(text))}
+    return any(ORDER.search(t) or strict and HIDDEN_ORDER.search(t) for t in forms)
 
 
 def scrub(text, strict=False):

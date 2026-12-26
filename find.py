@@ -18,15 +18,17 @@ _pool, WORKERS = None, max(2, min(6, (os.cpu_count() or 4) // 2))
 
 
 async def work(job, *args):
-    """Run slow Python in another process: threads would take turns on one core."""
+    """Run slow Python in another process: threads would take turns on one core. A page that kills a worker never runs in this process."""
     global _pool
-    if _pool is None:
-        _pool = ProcessPoolExecutor(WORKERS)
-    try:
-        return await asyncio.get_running_loop().run_in_executor(_pool, job, *args)
-    except BrokenProcessPool:
-        _pool = None
-        return await asyncio.to_thread(job, *args)
+    for last in (False, True):
+        pool = _pool = _pool or ProcessPoolExecutor(WORKERS)
+        try:
+            return await asyncio.get_running_loop().run_in_executor(pool, job, *args)
+        except BrokenProcessPool:
+            if _pool is pool:
+                _pool = None
+            if last:
+                raise
 
 
 async def warm_up():
@@ -307,15 +309,27 @@ WIKI = "en.wikipedia.org"
 PERSON = re.compile(r"\b(?:who|whom|person|namesake|architect|engineer|designer|explorer|inventor|founder|author|scientist|\w*physicist|\w*(?:olog|chem|botan)ist|artist|painter|sculptor|composer|president|king|queen|chief|name[ds]? (?:for|after|is|to|it))\b", re.I)
 
 
+LIFE = re.compile(r"\bbirth|\bborn\b|\bbiograph|\bdied\b|\bdeath\b", re.I)
+
+
 def people_in(hint, query):
     """Names a search summary gives for someone the query only describes. They steer the search and are never shown as an answer."""
     known, out = query.lower(), []
     word = r"(?:[A-Z]\.|[A-Z][a-z\u00c0-\u024f'\u2019-]+[A-Za-z\u00c0-\u024f-]*)"
     for m in re.finditer(rf"\b{word}(?: ?(?:(?:de|la|van|von|der|du|bin|al) )?{word})+", hint):
         name = re.sub(r"['\u2019]s$", "", m[0])
-        if not all(w.lower() in known for w in name.split()) and name not in out:
+        if not all(w.lower() in known for w in name.split()) and name not in out and name.split()[0].lower() not in STOP:
             out.append(name)
     return out[:2]
+
+
+def titles_in(query):
+    """Things the query names outright. An encyclopedia often has a page with just that title."""
+    out = []
+    for m in re.finditer(r"\b(?:\d{4} )?[A-Z][\w'\u2019-]*\.?(?: (?:(?:of|the|and) )?[A-Z][\w'\u2019-]*\.?)+", query):
+        words = m[0].split()
+        out += [(m[0], True), (" ".join(words[:-1]), False)] if len(words) > 2 else [(m[0], True)]
+    return dict(reversed(out[:4]))  # True for a whole name, False for one cut short
 
 
 # ---------- search on a benchmark test site ----------
@@ -436,7 +450,8 @@ def owns(host, query):
         return False
     name = re.sub(r"^www\.", "", host).split(".")
     label = re.sub(r"-?(?:project|lang|language|hq|foundation)$", "", name[-2]) if len(name) > 1 else ""
-    return len(label) > 1 and re.search(rf"\b{re.escape(label)}\b", query, re.I) is not None
+    names = {"".join(w).lower() for name in re.findall(r"\b[A-Z][\w-]*(?: [A-Z][\w-]*)*", query) for ws in [name.split()] for i in range(len(ws)) for w in [ws[i:i + n] for n in (1, 2, 3)]}
+    return len(label) > 1 and label in names - STOP  # a name, not a plain word such as "history"
 
 
 async def gather_web(fetcher, query, role, hint, days):
@@ -453,8 +468,15 @@ async def gather_web(fetcher, query, role, hint, days):
         for i, name in enumerate(people_in(summary, query)):
             url = f"https://{WIKI}/wiki/{quote(name.replace(' ', '_'))}"
             found.setdefault(url, {"url": url, "title": name, "date": None, "text": name, "base": 0.6})["person"] = name
-    people = [r for r in found.values() if r.get("person")]
-    return people + [r for r in found.values() if not r.get("person")][:15]
+    if not role and not any(r.get("primary") for r in found.values()):
+        for name, whole in titles_in(query).items():
+            url = f"https://{WIKI}/wiki/{quote(name.replace(' ', '_'))}"
+            if url in found:
+                found[url]["titled"] = whole
+            else:
+                found[url] = {"url": url, "title": name, "date": None, "text": "", "base": 0, "titled": whole}
+    people = [r for r in found.values() if r.get("person") or "titled" in r]
+    return people + [r for r in found.values() if not (r.get("person") or "titled" in r)][:15]
 
 
 def same_name(doc, query):
@@ -517,8 +539,9 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     same = {}
     for r in found:  # one page can have several addresses
         first = same.setdefault(re.sub(r"^https?://(?:www\.)?|#.*|/$", "", r.get("final") or r["url"]).lower(), r)
-        if r.get("person"):
-            first["person"] = r["person"]
+        for mark in ("person", "titled"):
+            if r.get(mark):
+                first[mark] = r[mark]
     found = list(same.values())
     if not found:
         return []
@@ -544,8 +567,10 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         elif host == WIKI:
             s, trust = s + 0.2, trust + 0.25
             why.append("reference work")
+        if r.get("titled") and not LIFE.search(query):
+            s += 0.35
         if r.get("person"):
-            s += 0.9 if re.search(r"\bbirth|\bborn\b|\bbiograph|\bdied\b|\bdeath\b", query, re.I) else 0.3
+            s += 0.9 if LIFE.search(query) else 0.3
             why.append(f"about {r['person']}")
         if JUNK_HOSTS.search(host):
             s, trust = s - 0.6, 0.2
@@ -561,6 +586,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if copies and spam:
             s -= 0.3
             why.append("shares text with other results")
+            r["copied"] = True
         if OLD.search(body[:3000]):
             s, trust = s - 0.5, trust - 0.2
             why.append("marked as replaced")
@@ -578,5 +604,8 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
             why.append("needs a login")
         r["score"], r["trust"] = s, round(max(0.05, min(0.99, r.get("trust") if r.get("primary") else trust)), 2)
         r["why"] = (r.get("why") or "; ".join(["Covers the query"] + why) + ".")[:300]
+        r["first_hand"] = bool(first and not spam)
     found.sort(key=lambda r: -r["score"])
+    if found[0]["first_hand"]:  # lists that copy each other would outvote the one page that measured
+        found = [r for r in found if not r.get("copied")]
     return [{k: r[k] for k in ("url", "title", "date", "trust", "why")} | {"title": extract.scrub(r["title"])[0][:90] or r["url"]} for r in found[:RESULTS]]

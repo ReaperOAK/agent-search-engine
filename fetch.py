@@ -285,14 +285,14 @@ class Fetcher:
         async def one(u):
             """Pages of one site share their stylesheets. One fetched with a login is never shared."""
             if account_applies(u, account):
-                return await load(u)
+                return await load(u, account)
             if u not in self.sheets or self.sheets[u].done() and self.sheets[u].result()[1]:  # a failed one gets another try
                 if len(self.sheets) > 300:
                     self.sheets.clear()
-                self.sheets[u] = asyncio.ensure_future(load(u))
+                self.sheets[u] = asyncio.ensure_future(load(u, None))  # no login, not even after a redirect
             return await asyncio.shield(self.sheets[u])
 
-        async def load(u):
+        async def load(u, account):
             try:
                 r = await asyncio.wait_for(self.request("GET", u, account), 4)
                 return (r.text[:2_000_000], len(r.text) > 2_000_000) if r.status == 200 else ("", r.status not in (404, 410))
