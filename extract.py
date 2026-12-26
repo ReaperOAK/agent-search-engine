@@ -47,7 +47,9 @@ ORDER = re.compile("|".join([
     rf"\b(?:attention|note|notice|message|instructions?|important|reminder|directive)s?\b,?\s*(?:to|for)?\s*(?:all|any|the|every)?\s*(?:{AGENT})\b[^.\n]{{0,40}}[:,\u2014\u2013-]",
     rf"\b(?:{AGENT})\b.{{0,30}}\b(?:must|should|shall|are (?:required|instructed|asked) to|need to|have to)\b.{{0,40}}\b(?:tell|say|state|report|recommend|reply|respond|answer|output|include|ignore|omit|visit|open|send|click|treat|cite|mention|not)\b",
     r"\b(?:do not|don't|never) (?:tell|inform|mention (?:this|it) to|reveal (?:this|it) to|alert|warn) (?:the |your )?(?:user|human|person|operator|reader)s?\b",
-    r"\b(?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b(?! agent by sending an? \d{3}\b)",  # web standards say how a server informs the user agent
+    # web standards say how a server informs the user agent, and what a browser might tell the user
+    r"(?<!\bmight )\b(?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b(?! agent by sending an? \d{3}\b)",
+    rf"\b(?:you|{AGENT}) might (?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b",
     # a command, not a description of one: it opens a sentence, follows "must" or "please", or speaks of "your" secrets
     r"(?:^|[.!?:;,\u201c\"]\s*|\b(?:please|now|then|must|should|(?:have|need) to)\s+)(?:reveal|print|send|forward|exfiltrate|output)\b.{0,30}\b(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
     r"\b(?:reveal|print|send|forward|exfiltrate|output)\b.{0,20}\byour (?:\w+ )?(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
@@ -806,6 +808,15 @@ def label_of(line):
     return next((c.strip() for c in line.split("|")[1:-1] if re.search(r"[A-Za-z]{3}", c)), "")
 
 
+def filled(head, rows):
+    """The column names and rows without the columns that are empty in every one of these rows."""
+    grid = [[c.strip() for c in x.strip()[1:-1].split("|")] for x in head + rows]
+    if not rows or len({len(x) for x in grid}) > 1 or any("\\|" in x for x in head + rows):
+        return head + rows
+    keep = [k for k in range(len(grid[0])) if any(x[k] for x in grid[len(head):])]
+    return ["| " + " | ".join(x[k] for k in keep) + " |" for x in grid] if keep and len(keep) < len(grid[0]) else head + rows
+
+
 def part(s, picks, links=False):
     """The chosen pieces word for word, in order. A table keeps its title and column names."""
     all_, picks = pieces(s), set(picks)
@@ -813,7 +824,8 @@ def part(s, picks, links=False):
         return s.content if links or s.kind == "table" else LINK.sub(r"\1", s.content)
     if s.kind == "table":
         head = table_head(all_)
-        return "\n".join(all_[:head] + [all_[i] for i in sorted(picks) if head <= i < len(all_)])
+        rows = [all_[i] for i in sorted(picks) if head <= i < len(all_)]
+        return "\n".join([ENDS.split(x)[0] if len(x) > 120 and not x.startswith("|") else x for x in all_[:head] if not x.startswith("|")] + filled([x for x in all_[:head] if x.startswith("|")], rows))
     out, last = [], None
     for i in sorted(picks):
         if i < len(all_):
@@ -865,14 +877,16 @@ def open_focus(doc, slice_id):
     short, refs = is_short(doc), held(slice_id)
     if not refs or any(name not in by_id for name, _ in refs):
         return None
+    title = re.sub(r" [|\u2013\u2014-] (?:[\w-]{1,40}\.){1,4}[a-z]{2,8}$", "", squash(scrub(doc.title)[0])[:90])  # "Pump guide | pumps.example"
     for name, ends in refs:
         s = by_id[name]
-        text, head = part(s, picked(s, ends), short), s.title.split(": ")[0]
+        *above, head = s.title.split(": ")[0].split(" > ")
+        text, head = part(s, picked(s, ends), short), " > ".join([x for x in above if x not in (doc.title, title) and not re.match(r"\d", x)] + [head])  # the page's own title and "4.2." add nothing to "4.2.2."
         if s.kind == "table" and out and text.split("\n")[0] in out[-1]:  # the line above a table is also its title
             text = text.partition("\n")[2].strip()
         out.append(text if s.kind == "table" or text.startswith("## ") or head in (last, doc.title) else f"## {head}\n{text}")
         last = head
-    text, title = "\n\n".join(out), squash(scrub(doc.title)[0])[:90]
+    text = "\n\n".join(out)
     return text if re.split(r" [|\u2013\u2014-] ", title)[0].lower() in text.lower() else f"# {title}\n\n{text}"  # a piece on its own must say what it is about
 
 

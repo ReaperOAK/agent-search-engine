@@ -211,22 +211,24 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bmanaged keys?\b", r"\b(?:can|may|prefer|optional\w{0,2}|instead)\b[^.]{0,80}\bcustomer[- ]managed\b|\bcustomer[- ]managed\b[^.]{0,80}\b(?:instead|optional\w{0,2}|if you)\b"),
     (r"\bencrypt", r"\bencrypt\w*\b[^.]{0,160}\bkeys?\b"),
     (r"\bexcept(?:ion)?s?\b|\bforbid|\bprohibit|\bmust not\b", r"\bmust not\b|\b(?:is|are) not (?:allowed|permitted)\b|\bunless\b"),
-    (r"\bversions?\b", r"\b(?:since|starting with|starting from|as of|from|in)\b[^.\n]{0,30}\b\d+\.\d+\b|\b[A-Z]\w+-Version:?\s+\d+\.\d+"),  # or the header of a proposal
+    (r"\bversions?\b", r"\b(?:since|starting with|starting from|as of|from|in)\b[^.\n]{0,30}\b\d+\.\d+\b"),
+    (r"\bversion\b", r"\b[A-Z]\w+-Version:?\s+\d+\.\d+"),  # the header of a proposal
     (r"\bpatch(?:es|ing)?\b|\bvulnerabilit", r"\bpatch\w*\b[^.]{0,120}\b\d+ (?:hours?|days?)\b"),
     (r"\bisolat", r"\bisolat\w+[^.]{0,120}\b(?:process|memory|tenants?|customers?|other|each|separate)\b"),
     (r"\bisolat|\bboundar", r"\b(?:boundar\w{1,4}|sandbox\w{0,5}|isolat\w{1,4})\b[^.]{0,80}\b(?:virtual machines?|hypervisor|micro-?vms?|isolates?|processes)\b"),
     (r"\bholdings?\b|\bheld\b", r"\b(?:we|court) (?:now |therefore |also )?(?:hold|conclude|held|concluded|reaffirm)\b"),
     (r"\bopinion\b", r"\bwe (?:now |therefore |also )?(?:hold|conclude|think|believe)\b|\brequires? us to\b|\bseems? to us\b"),  # the court's own reasoning, not a party's or an older case's
-    (r"\baccepted\b|\bacceptance\b", r"\baccept\w+\b[^.]{0,120}(?<![\d,])\d[\d,]{2,20}\b|(?<![\d,])\d[\d,]{2,20}\b[^.]{0,120}\baccept\w+"),
+    (r"\bacceptance\b|\baccepted (?:\w+ ){0,3}(?:papers?|submissions?|articles?)\b|\b(?:papers?|submissions?|articles?)\b[^.]{0,40}\baccepted\b", r"\baccept\w+\b[^.]{0,120}(?<![\d,])\d[\d,]{2,20}\b|(?<![\d,])\d[\d,]{2,20}\b[^.]{0,120}\baccept\w+"),
 ]]
 BACK = re.compile(r"^(?:.* > )?(?:references?|notes?|citations?|sources?|bibliography|external links|further reading|see also|footnotes?|head matter|navigation|index|(?:table of )?contents|web resources|related\b.*)(?::|$)", re.I)
 WINDOW, FOCUS = 80, 420  # tokens
 SENTENCE, BRIEF, HOLDING = 40, 220, 140  # the same, on a page that is the one source; a question about a cited case wants one holding
 FACT = 16  # tokens a line, at most, in a list of facts
+ENOUGH = 100  # tokens
 NEW = 0.5  # how much a passage gains when it covers a part of the question that the others leave open
 SHORT = 200  # a section or table up to this size is not cut
-TITLE = 60  # characters; the agent pays for these too
-WEAK = 0.3  # a passage that scores under this share of the best one is left out
+TITLE = 40  # characters; the agent pays for these too
+WEAK = 0.33  # a passage that scores under this share of the best one is left out
 
 
 def content_words(t):
@@ -273,10 +275,12 @@ def rows_for(query, s, page=""):
         hit = words & want
         if hit:
             literal = literal or len(words) > 1 and f" {plain(label)} " in said  # "Total assets", as asked
-            scored.append((len(hit) / len(words), len(hit), i, group, frozenset(words - about)))
+            scored.append((len(hit) / len(words), len(hit), i, group, frozenset(words - about), hit if len(words) > 1 and f" {plain(label)} " in said else None, hit))
     sure = [x for x in scored if x[0] >= 0.6] or [x for x in scored if x[0] >= 0.3]
     if not sure:
         return [], 0
+    exact = set().union(*(x[5] for x in sure if x[5]))
+    sure = [x for x in sure if x[5] or not x[6] <= exact]  # with "Total current assets" asked and found, "Total assets" is another row
     sure = sorted(sure, key=lambda x: (-x[0], -x[1], x[2]))[:8]
     # a column the query names by its short form (GF, EPS) and a longer table both speak for this one
     short = set(re.findall(r"\b[A-Z]{2,5}\b", query)) & set(re.findall(r"\b[A-Z]{2,5}\b", " ".join(lines[:head]))) - set(re.findall(r"\w+", page))
@@ -383,7 +387,7 @@ def focus(query, doc, ranked, role=False, brief=False):
         worth, s, rows = max(fits, key=lambda x: x[0])
         if rows and (ranked[0].kind == "table" or worth > 1.9):
             ref = extract.focus_id([(s.id, rows)])
-            return {"slice_id": ref, "kind": "table", "title": f"Matching rows: {s.title}"[:TITLE], "tokens": extract.tokens(extract.open_focus(doc, ref))}
+            return {"slice_id": ref, "kind": "table", "title": s.title[:TITLE], "tokens": extract.tokens(extract.open_focus(doc, ref))}
     units = windows(doc, SENTENCE if brief else WINDOW)
     if not units:
         return None
@@ -411,25 +415,32 @@ def focus(query, doc, ranked, role=False, brief=False):
         text = extract.part(*entry)
         picks, used, told = {entry[0].id: entry[1]}, extract.tokens(text), [set(content_words(text))]
         seen = set(content_words(stems(text)))
+    if entry and brief and sum(v for w, v in asked.items() if w in seen) > 0.6 * sum(asked.values()):
+        first, rest = [], []  # the entry says it all
     while first or rest:  # next comes what is good and speaks of a part of the question not yet covered
         i = first.pop(0) if first else rest.pop(max(range(len(rest)), key=lambda k: score[rest[k]] + NEW * (not role) * news(rest[k])))
         s, run, head, text = units[i]
         n, words = extract.tokens(text if s.id in picks else head + text), set(content_words(text))
         if any(len(words & t) > 0.6 * len(words) for t in told):  # a summary and the text it sums up say the same thing
             continue
+        if brief and used >= ENOUGH and s.id not in picks and not news(i):  # a new place that adds nothing asked for
+            break
         if used and used + n > budget:
             break
         size = extract.tokens(s.content)
         if s.kind != "chart" and size <= SHORT and (not brief or s.kind == "table" or s.content.startswith("## ") and size < FACT * len(extract.pieces(s))):
             if s.id not in picks or len(picks[s.id]) < len(extract.pieces(s)):  # half of a short fact box misleads: take all of it
                 picks[s.id], n = list(range(len(extract.pieces(s)))), size if brief else n
+                if brief:
+                    words = set(content_words(s.content))
+                    seen |= set(content_words(stems(s.content)))
         else:
             picks.setdefault(s.id, []).extend(run)
         used += n
         told.append(words)
         seen |= has[i]
     ref, first = extract.focus_id(list(picks.items())), next(s for s in doc.slices if s.id == next(iter(picks)))
-    return {"slice_id": ref, "kind": "section", "title": f"Best passages: {first.title.split(': ')[0].split(' > ')[-1]}"[:TITLE], "tokens": extract.tokens(extract.open_focus(doc, ref))}
+    return {"slice_id": ref, "kind": "section", "title": first.title.split(': ')[0].split(' > ')[-1][:TITLE], "tokens": extract.tokens(extract.open_focus(doc, ref))}
 
 
 # ---------- web search ----------
