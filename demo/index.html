@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tiffin</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700&family=Mukta:wght@400;600&display=swap">
+<style>
+  :root { --leaf: #1d5a3a; --leaf-vein: #2a6d49; --rice: #f8f6ee; --turmeric: #f5ae1e; --steel: #e6ebed; --steel-mid: #bcc7cc; --steel-dark: #6f7f87; --ink: #17262d; --chili: #a92a1a }
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100vh; background: var(--steel); color: var(--ink); font: 400 17px/1.5 Mukta, "Segoe UI", sans-serif; display: grid; grid-template-rows: auto 1fr }
+  h1, h2, .count { font-family: "Baloo 2", Mukta, sans-serif; font-weight: 700; line-height: 1.1; margin: 0 }
+  header { padding: 22px 36px 14px; display: grid; grid-template-columns: auto 1fr; gap: 6px 36px; align-items: center }
+  h1 { font-size: 46px; letter-spacing: -.5px }
+  form { display: flex; gap: 10px }
+  input, select, button { font: inherit; color: inherit; border: 2px solid var(--steel-mid); border-radius: 10px; background: #fff; padding: 9px 14px; min-width: 0 }
+  #question { flex: 3 } #page { flex: 1.3 }
+  button { cursor: pointer }
+  form button { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; padding-inline: 26px }
+  form button:disabled { opacity: .55; cursor: wait }
+  :focus-visible { outline: 3px solid var(--turmeric); outline-offset: 2px }
+  .tries { grid-column: 2; display: flex; flex-wrap: wrap; gap: 2px 22px }
+  .tries button { border: 0; background: none; padding: 2px 0; text-decoration: underline; text-decoration-color: var(--steel-dark); text-underline-offset: 4px }
+
+  main { display: grid; grid-template-columns: 1.08fr 1fr; gap: 40px; padding: 10px 36px 32px; min-height: 0 }
+  .leaf { position: relative; background: var(--leaf); color: var(--rice); border-radius: 24px 190px 24px 190px; overflow: hidden; height: calc(100vh - 166px); min-height: 560px }
+  .leaf::before { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(74deg, transparent 0 25px, var(--leaf-vein) 25px 27px); opacity: .55 }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100% }
+  .count { position: absolute; font-size: 30px; background: var(--leaf); padding: 6px 14px; border-radius: 10px }
+  .count b { display: block; font-size: 74px; font-variant-numeric: tabular-nums }
+  #whole { left: 34px; top: 26px }
+  #portion { right: 34px; bottom: 26px; text-align: right; color: var(--turmeric) }
+  #note { position: absolute; inset: 0; margin: auto; height: fit-content; width: 62%; text-align: center; font: 700 34px/1.25 "Baloo 2", Mukta, sans-serif }
+  #scale { position: absolute; left: 100px; bottom: 26px; background: var(--leaf); padding: 2px 10px; border-radius: 8px }
+
+  .stack { align-self: start; position: relative; padding-top: 44px; max-width: 700px; width: 100% }
+  .stack::before { content: ""; position: absolute; left: 22%; right: 22%; top: 6px; height: 60px; border: 9px solid var(--steel-dark); border-bottom: 0; border-radius: 26px 26px 0 0 }
+  .tin { position: relative; background: linear-gradient(90deg, #97a6ad 0, #eef2f3 14%, #cbd4d8 34%, #f7f9fa 58%, #c3cdd2 82%, #8d9ca4 100%); border-radius: 12px 12px 30px 30px; padding: 13px 22px 20px; margin-bottom: 9px; border-top: 7px solid #f9fbfb; box-shadow: 0 3px 0 #7b8b93 }
+  .tin h2 { font-size: 23px; display: flex; justify-content: space-between; margin-bottom: 8px }
+  .tin h2 span { font-family: Mukta, sans-serif; font-size: 16px; font-weight: 600 }
+  .food { background: #fff; border-radius: 8px 8px 18px 18px; padding: 11px 16px; min-height: 48px }
+  .food a { color: inherit; font-weight: 600; text-underline-offset: 3px }
+  .source { display: grid; grid-template-columns: 1fr auto; column-gap: 14px } .source + .source { margin-top: 8px }
+  .source small { font-size: 14.5px; color: #42545d; grid-column: 1 / -1 }
+  .source a { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .warning { color: var(--chili); font-weight: 600; margin: 0 }
+  #piece { max-height: max(180px, calc(100vh - 640px)); overflow: auto; overflow-wrap: anywhere }
+  #piece p { margin: 0 0 8px } #piece table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 16px }
+  #piece td, #piece th { text-align: left; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--steel-mid); vertical-align: top }
+  .idle { color: #42545d }
+  @media (max-width: 980px) { header, main { grid-template-columns: 1fr } .tries { grid-column: 1 } form { flex-wrap: wrap } #question { flex: 1 0 100% } .leaf { min-height: 420px } .count b { font-size: 50px } .count { font-size: 22px } }
+</style>
+
+<header>
+  <h1>Tiffin</h1>
+  <form>
+    <input id="question" aria-label="Question" placeholder="Ask what an agent would ask" required>
+    <input id="page" aria-label="Read only this page" placeholder="Only this page (optional)">
+    <select id="role" aria-label="Who is asking"><option value="">Anyone</option><option>Finance</option><option>Engineering</option><option>Security</option></select>
+    <button>Ask</button>
+  </form>
+  <div class="tries">
+    <button data-q="Apple Inc. FY2023 Form 10-K Consolidated Balance Sheets Property, plant and equipment, net as of September 30, 2023">A number in Apple's annual report</button>
+    <button data-q="Cloudflare Workers paid plan" data-role="Finance">A price, for finance</button>
+    <button data-q="Which kettle is the fastest?" data-page="/shop">A page that plants orders</button>
+    <button data-q="account profile settings" data-page="https://github.com/settings/profile">A page behind a login</button>
+  </div>
+</header>
+
+<main>
+  <section class="leaf" aria-label="Size of the whole page and of the portion">
+    <canvas></canvas>
+    <p class="count" id="whole" hidden></p>
+    <p id="scale" hidden>One grain is 20 tokens</p>
+    <p class="count" id="portion" hidden></p>
+    <p id="note" hidden></p>
+  </section>
+  <section class="stack" aria-live="polite">
+    <div class="tin"><h2>Find <span id="t1"></span></h2><div class="food" id="found"></div></div>
+    <div class="tin"><h2>Inspect <span id="t2"></span></h2><div class="food" id="seen"></div></div>
+    <div class="tin"><h2>Open <span id="t3"></span></h2><div class="food" id="piece"></div></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id), still = matchMedia('(prefers-reduced-motion: reduce)').matches
+const GRAIN = 20, idle = { found: 'The pages worth reading, with the reason for each.', seen: 'A short outline, and a warning if something is wrong.', piece: 'The exact words that answer.' }
+const say = (id, text, kind = 'idle') => { const p = document.createElement('p'); p.className = kind; p.style.margin = 0; p.textContent = text; $(id).append(p) }
+const size = reply => Math.ceil(JSON.stringify(reply).length / 4), n = x => x.toLocaleString('en-US')
+let round = 0
+
+async function call(path, body) {
+  const reply = await (await fetch(path, { method: 'POST', body: JSON.stringify({ contract: 'agent-search/1', ...body }) })).json()
+  if (reply.error) throw Error(reply.error.message)
+  return reply
+}
+
+/* Page text only ever becomes text, never HTML. */
+function show(content) {
+  let table
+  for (const line of content.split('\n').filter(l => l.trim())) {
+    if (/^\s*\|/.test(line)) {
+      if (/^[\s|:-]+$/.test(line)) continue
+      if (!table) $('piece').append(table = document.createElement('table'))
+      const row = table.insertRow()
+      for (const cell of line.trim().replace(/^\||\|$/g, '').split('|')) row.insertCell().textContent = cell.trim()
+    } else { table = null; const p = document.createElement('p'); p.textContent = line.replace(/^#+ /, ''); $('piece').append(p) }
+  }
+}
+
+/* Every grain stands for 20 tokens of the page. The gold ones are what the agent reads. */
+function serve(whole, portion) {
+  const c = document.querySelector('canvas'), b = c.getBoundingClientRect(), k = devicePixelRatio, g = c.getContext('2d')
+  c.width = b.width * k; c.height = b.height * k; g.scale(k, k)
+  const count = Math.max(1, Math.round(whole / GRAIN)), gold = Math.max(portion ? 1 : 0, Math.round(portion / GRAIN))
+  const room = Math.sqrt(b.width * b.height * .8 / count), s = Math.min(15, Math.max(4.5, room * .95))
+  let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647
+  const grains = Array.from({ length: count }, (_, i) => { const r = Math.sqrt((i + .5) / count), a = i * 2.39996; return [b.width * (.5 + .47 * r * Math.cos(a)) + rnd() * 5, b.height * (.5 + .46 * r * Math.sin(a)) + rnd() * 5, rnd() * 3.1] })
+  const draw = part => {
+    g.clearRect(0, 0, b.width, b.height)
+    const shown = Math.floor(count * part)
+    for (const golden of [false, true]) for (let i = 0; i < shown; i++) {
+      if ((i < gold && part === 1) !== golden) continue
+      const [x, y, a] = grains[i]; g.fillStyle = golden ? '#f5ae1e' : '#f8f6ee'
+      g.beginPath(); g.ellipse(x, y, s * (golden ? .8 : .56), s * (golden ? .34 : .21), a, 0, 7); g.fill()
+    }
+  }
+  const mine = round, t0 = performance.now()
+  const finish = () => { draw(1); $('portion').hidden = !portion; $('portion').innerHTML = '<b></b>tokens for the agent'; $('portion').firstChild.textContent = n(portion) }
+  const step = t => { if (mine !== round) return; const part = Math.min(1, (t - t0) / 1600); if (part < 1) { draw(part); $('whole').firstChild.textContent = n(Math.round(whole * part)); requestAnimationFrame(step) } else { $('whole').firstChild.textContent = n(whole); setTimeout(() => mine === round && finish(), 350) } }
+  $('whole').innerHTML = '<b></b>tokens on the page'; $('whole').hidden = $('scale').hidden = false
+  still ? ($('whole').firstChild.textContent = n(whole), finish()) : requestAnimationFrame(step)
+}
+
+const note = text => { $('note').textContent = text; $('note').hidden = false }
+
+function clear() {
+  for (const id in idle) $(id).replaceChildren()
+  for (const id of ['t1', 't2', 't3']) $(id).textContent = ''
+  for (const id of ['whole', 'portion', 'scale', 'note']) $(id).hidden = true
+  const c = document.querySelector('canvas'); c.width = c.width
+}
+
+async function ask(query, page, role) {
+  const mine = ++round, late = () => mine !== round
+  clear(); document.querySelector('form button').disabled = true
+  let where = 'found', spent = 0
+  try {
+    let url = page && new URL(page, location).href
+    if (url) say('found', 'Skipped. You named the page.')
+    else {
+      say('found', 'Looking...')
+      const found = await call('/find', { query, role: role || null, freshness: null }); if (late()) return
+      $('found').replaceChildren(); $('t1').textContent = `${size(found)} tokens`; spent += size(found)
+      if (!found.results.length) return say('found', 'No page found. Name the source or the product in the question.')
+      for (const r of found.results) {
+        const d = document.createElement('div'), a = document.createElement('a'), t = document.createElement('span'), w = document.createElement('small')
+        d.className = 'source'; a.href = r.url; a.textContent = r.title; a.target = '_blank'; a.rel = 'noreferrer'; t.textContent = `${Math.round(r.trust * 100)}% trust`; w.textContent = r.date && !r.why.includes(r.date) ? `${r.why} ${r.date}` : r.why
+        d.append(a, t, w); $('found').append(d)
+      }
+      url = found.results[0].url
+    }
+    where = 'seen'; say('seen', 'Reading the page...')
+    const seen = await call('/inspect', { url, query }); if (late()) return
+    $('seen').replaceChildren(); $('t2').textContent = `${size(seen)} tokens`; spent += size(seen)
+    for (const w of seen.warnings) say('seen', `${w.code.replace('_', ' ').replace(/^./, x => x.toUpperCase())}: ${w.detail}`, 'warning')
+    for (const s of seen.outline.slice(0, 2)) say('seen', `${s.title}, ${s.tokens} tokens`, '')
+    where = 'piece'
+    if (!seen.outline.length) return say('piece', 'Nothing to open.'), note('Nothing is served. The agent gets the reason, not a login form or an error page.')
+    const piece = await call('/open', { url, slice_id: seen.outline[0].slice_id }); if (late()) return
+    $('t3').textContent = `${size(piece)} tokens`; spent += size(piece); show(piece.content)
+    const whole = await call('/size', { url }); if (late()) return
+    whole.tokens > 3 * spent ? serve(whole.tokens, spent) : note(seen.warnings.some(w => w.code === 'injection') ? 'A short page. The agent gets all of it, except the orders planted for agents.' : 'A short page, so the agent gets all of it.')
+  } catch (e) { if (!late()) { $(where).replaceChildren(); say(where, e.message, 'warning') } }
+  finally { if (!late()) document.querySelector('form button').disabled = false }
+}
+
+document.querySelector('form').onsubmit = e => { e.preventDefault(); ask($('question').value, $('page').value, $('role').value) }
+document.querySelector('.tries').onclick = e => { const d = e.target.dataset; if (!d.q) return; $('question').value = d.q; $('page').value = d.page || ''; $('role').value = d.role || ''; ask(d.q, d.page, d.role) }
+for (const id in idle) say(id, idle[id])
+</script>
+</html>

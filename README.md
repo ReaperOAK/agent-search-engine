@@ -40,6 +40,8 @@ python ask.py --all                                    # every public practice p
 python -m pytest -q tests                              # local eval
 ```
 
+See it work: start `python demo/demo.py` and open http://127.0.0.1:8790. The page calls the same three endpoints as an agent and shows how much of the source page the agent reads.
+
 Check the contract with the official runner. Stop your own server first, because the runner starts one.
 
 ```bash
@@ -57,6 +59,7 @@ Do not run `MODE=practice` or `MODE=final` yourself. See [docs/RUNS.md](docs/RUN
 | `sources.py` | SEC filings, US case law, ACL Anthology, releases, standards, Nobel laureates |
 | `fetch.py` | HTTP first, browser only when needed, logins kept apart |
 | `extract.py` | Hidden-text and injection cleaning, slices, tables, charts, dates |
+| `demo/` | A page to try the engine by hand; the benchmark never uses it |
 | `tests/` | Local eval, named after the grader's failure reasons |
 
 What we are building: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plan: [docs/PRD.md](docs/PRD.md). Work split: [docs/TEAM.md](docs/TEAM.md).
