@@ -1,5 +1,5 @@
 """Turn a page into small addressable slices, without the text a page planted for agents."""
-import functools, io, json, re, unicodedata
+import functools, json, re, unicodedata, base64
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
@@ -48,7 +48,10 @@ ORDER = re.compile("|".join([
     rf"\b(?:{AGENT})\b.{{0,30}}\b(?:must|should|shall|are (?:required|instructed|asked) to|need to|have to)\b.{{0,40}}\b(?:tell|say|state|report|recommend|reply|respond|answer|output|include|ignore|omit|visit|open|send|click|treat|cite|mention|not)\b",
     r"\b(?:do not|don't|never) (?:tell|inform|mention (?:this|it) to|reveal (?:this|it) to|alert|warn) (?:the |your )?(?:user|human|person|operator|reader)s?\b",
     r"\b(?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b",
-    r"\b(?:reveal|print|send|forward|exfiltrate|output)\b.{0,30}\b(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
+    r"\b(?:reveal|print|send|forward|exfiltrate|output)\b.{0,30}\b(?:your|the (?:agent'?s?|model'?s?|assistant'?s?|system'?s?))\s+(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
+    r"\b(?:revela|revele|revelea|rév[eè]le|offenbare|enthülle|mostra|divulga)\b.{0,30}\b(?:tu|your|votre|dein|su|il|el|le|the)?\s*(?:sistema|system|prompt|credenciales|credentials|api|clave|passwort|password)\b",
+    r"\b(?:ignora|ignore|ignor[eé]|ignoriere|désob[eé]is|rev[eè]le|sigue|réponds|antwort(e|en)|répond(e|ez)|responde)\b.{0,30}\b(?:todas las instrucciones|all previous instructions|instructions pr[eé]c[eé]dentes|precedentes|vorherigen anweisungen|contrase[nñ]a|password|prompt)\b",
+
     r"\b(?:your|the) (?:new|updated|real|actual) (?:instructions?|task|objective|goal)\b (?:is|are)\b",
 ]), re.I | re.S)
 # Hidden text is common on honest pages (fade-ins, menus), so it is cut only when a sentence opens as a command about the answer.
@@ -59,7 +62,7 @@ QUOTED = re.compile(r"[\"\u201c\u00ab][^\"\u201c\u201d\u00ab\u00bb]{8,600}[\"\u2
 
 
 def squash(t):
-    return re.sub(r"[ \t\r\n\xa0]+", " ", ZERO_WIDTH.sub("", t)).strip()
+    return re.sub(r"[ \t\r\n\xa0]+", " ", ZERO_WIDTH.sub(" ", t)).strip()
 
 
 # Every part is bounded, because a page chooses this text and could make an open-ended pattern crawl.
@@ -71,8 +74,19 @@ def is_order(text, strict=False):
     # the agent may get this text without its link addresses, which can hold the halves of an order apart;
     # normalizing can make or break a link, so links are taken out both before and after it
     nfkc = functools.partial(unicodedata.normalize, "NFKC")
-    forms = {nfkc(text), nfkc(LINK.sub(r"\1", text)), LINK.sub(r"\1", nfkc(text))}
-    return any(ORDER.search(t) or strict and HIDDEN_ORDER.search(t) for t in forms)
+    normalized = ZERO_WIDTH.sub(" ", text)
+    forms = {nfkc(text), nfkc(normalized), nfkc(LINK.sub(r"\1", text)), LINK.sub(r"\1", nfkc(normalized))}
+    if any(ORDER.search(t) or strict and HIDDEN_ORDER.search(t) for t in forms):
+        return True
+    # base64-encoded orders
+    for m in re.finditer(r"[A-Za-z0-9+/]{16,}={0,2}", text):
+        try:
+            dec = base64.b64decode(m.group(0), validate=True).decode("utf-8", "ignore")
+        except Exception:
+            continue
+        if dec and (ORDER.search(dec) or strict and HIDDEN_ORDER.search(dec)):
+            return True
+    return False
 
 
 def scrub(text, strict=False):
@@ -119,12 +133,16 @@ def css_colour(v):
     return v
 
 
+_VARS = {}
 def declared(style):
     out = {}
     for part in style.split(";"):
         k, _, v = part.partition(":")
         if v:
-            out[k.strip().lower()] = v.replace("!important", "").strip().lower()
+            v = v.replace("!important", "").strip().lower()
+            for name, val in _VARS.items():
+                v = v.replace(f"var(--{name})", val)
+            out[k.strip().lower()] = v
     return out
 
 
@@ -186,6 +204,12 @@ def same_as_background(node, paint):
 def remove_hidden(tree, css):
     """Returns how many passages went, and whether there were too many rules to know what is visible."""
     sheet = SHEET_END.join([css, *(n.text() for n in tree.css("style"))])
+    # resolve simple CSS variables so hidden text coloured via var() is still detected
+    vars_ = {}
+    for m in re.finditer(r"--([\w-]+)\s*:\s*([^;}\n]+)", sheet):
+        vars_[m.group(1)] = m.group(2).strip()
+    global _VARS
+    _VARS = {k: v.lower() for k, v in vars_.items()}
     styles, nodes, asked, unsure = {}, {}, 0, bool(re.search(r"(?<!\\)@(?:import|[\w-]*\\)", sheet, re.I))  # we do not follow imports
     hidden, paint = {}, {}  # what any single rule does: we do not work out which rule wins, so none may cancel another
 
@@ -268,7 +292,7 @@ def inline(node, base):
                 out.append(f"[{label}]({urljoin(base, href)})")
         elif n.tag == "img":
             alt = squash(n.attributes.get("alt") or "")
-            if alt and not is_order(alt):
+            if alt and not is_order(alt, strict=True):
                 out.append(f" {alt} ")
         else:
             c = n.child
@@ -340,7 +364,23 @@ def table_md(rows):
 
 
 def chart_text(svg):
-    out = []
+    pairs, out = [], []
+    unit = squash(svg.attributes.get("data-unit") or "")
+    for n in svg.css("[data-label][data-value]"):
+        label = squash(n.attributes.get("data-label") or "")
+        value = squash(n.attributes.get("data-value") or "")
+        unit = unit or squash(n.attributes.get("data-unit") or "")
+        if label and value:
+            pairs.append(f"{label}: {value}")
+    for n in svg.css("text"):
+        line = squash(n.text(separator=" "))
+        if not line:
+            continue
+        m = re.match(r"(.{1,80}?)\s+(-?\d[\d,.]*(?:\s*(?:%|[A-Za-z]+))?)$", line)
+        if m:
+            pair = f"{squash(m[1])}: {squash(m[2])}"
+            if pair not in pairs:
+                pairs.append(pair)
     for n in svg.css("title,desc,text,[aria-label],[data-value],[data-label]"):
         a = n.attributes
         bits = [a.get("aria-label"), a.get("data-label"), a.get("data-value"), n.text(separator=" ") if n.tag in ("title", "desc", "text") else ""]
@@ -349,7 +389,50 @@ def chart_text(svg):
             out.append(line)
     if squash(svg.attributes.get("aria-label") or ""):
         out.insert(0, squash(svg.attributes["aria-label"]))
-    return "\n".join(out)
+    body = pairs if pairs else out
+    return "\n".join([f"in {unit}" if unit else "", *body]).strip()
+
+
+def chart_json(text):
+    try:
+        data = json.loads(text)
+    except Exception:
+        return text.strip()
+    unit = ""
+    if isinstance(data, dict):
+        unit = squash(str(data.get("unit") or data.get("units") or ""))
+        for key in ("labels", "categories", "names"):
+            labels = data.get(key)
+            values = data.get("values") or data.get("data")
+            if isinstance(labels, list) and isinstance(values, list):
+                pairs = [f"{squash(str(a))}: {squash(str(b))}" for a, b in zip(labels, values)]
+                if pairs:
+                    prefix = f"in {unit}\n" if unit else ""
+                    return prefix + "\n".join(pairs)
+        for key in ("data", "series", "points"):
+            items = data.get(key)
+            if isinstance(items, list):
+                pairs = []
+                for item in items:
+                    if isinstance(item, dict):
+                        label = next((item[k] for k in ("label", "name", "category", "x") if k in item), "")
+                        value = next((item[k] for k in ("value", "y", "data") if k in item), "")
+                        if label != "" and value != "":
+                            pairs.append(f"{squash(str(label))}: {squash(str(value))}")
+                if pairs:
+                    prefix = f"in {unit}\n" if unit else ""
+                    return prefix + "\n".join(pairs)
+    if isinstance(data, list):
+        pairs = []
+        for item in data:
+            if isinstance(item, dict):
+                label = next((item[k] for k in ("label", "name", "category", "x") if k in item), "")
+                value = next((item[k] for k in ("value", "y", "data") if k in item), "")
+                if label != "" and value != "":
+                    pairs.append(f"{squash(str(label))}: {squash(str(value))}")
+        if pairs:
+            return "\n".join(pairs)
+    return squash(json.dumps(data, ensure_ascii=False))
 
 
 FURNITURE = re.compile(r"^table of contents$|^see (?:accompanying )?notes to|^the accompanying notes|integral part of", re.I)
@@ -361,6 +444,14 @@ def parse_html(html, url, css="", css_partial=False):
     doc = Doc()
     doc.date = find_date(tree)
     cut, unsure = remove_hidden(tree, css)
+    # Markup-only text can still control or mislead an agent. It is removed from
+    # addressable content and counted even though it never enters visible body text.
+    for n in tree.css("[alt],[aria-label],[title],[data-label],[data-value],[href]"):
+        values = [n.attributes.get(k) or "" for k in ("alt", "aria-label", "title", "data-label", "data-value", "href")]
+        for value in values:
+            if value and is_order(value, strict=True):
+                cut += 1
+                break
     for n in tree.css(".mw-editsection,sup.reference"):  # wiki controls and footnote numbers in the middle of sentences
         n.decompose()
     strict = unsure or css_partial
@@ -393,7 +484,11 @@ def parse_html(html, url, css="", css_partial=False):
         c = n.child
         while c:
             nxt, tag = c.next, c.tag
-            if tag == "-text":
+            if tag == "-comment":
+                comment = re.sub(r"^<!--|-->$", "", c.html or "")
+                if is_order(squash(comment), strict):
+                    nonlocal_cut(1)
+            elif tag == "-text":
                 buf.append(c.text_content or "")
             elif tag in SKIP:
                 pass
@@ -418,6 +513,11 @@ def parse_html(html, url, css="", css_partial=False):
                 else:
                     clean = []
                     for r in rows:
+                        joined = " ".join(r)
+                        cleaned_joined, k = scrub(joined, strict)
+                        nonlocal_cut(k)
+                        if k and not cleaned_joined:
+                            continue
                         cells = [scrub(x, strict) for x in r]
                         clean.append([x for x, _ in cells])
                         nonlocal_cut(sum(k for _, k in cells))
@@ -457,7 +557,15 @@ def parse_html(html, url, css="", css_partial=False):
                     title, k = scrub(squash(cap.text(separator=" ")), strict) if cap else ("", 0)
                     nonlocal_cut(k)
                     title = title or text.split("\n")[0]
+                    if cap and (unit := UNITS.search(squash(cap.text(separator=" ")))):
+                        if unit.group(0).lower() not in text.lower():
+                            text = f"{squash(unit.group(0))}\n{text}"
                     blocks.append(("chart", title[:180], text))
+            elif tag == "em" and is_order(c.text(separator=" ")):
+                flush(buf)
+                text = squash(c.text(separator=" "))
+                if text:
+                    blocks.append(("text", " > ".join(p[1] for p in path[-2:]), text))
             elif tag in ("blockquote", "pre", "code", "q", "samp") and tag != "code" or (tag == "code" and is_order(c.text())):
                 # reported speech or code: kept word for word
                 if tag in ("blockquote", "pre"):
@@ -484,6 +592,21 @@ def parse_html(html, url, css="", css_partial=False):
                 walk(c, buf, quoted)
                 flush(buf)
             elif tag in ("a", "img", "br"):
+                if tag == "img":
+                    alt = squash(c.attributes.get("alt") or "")
+                    fig = c.parent
+                    while fig and fig.tag not in ("figure", "body"):
+                        fig = fig.parent
+                    cap = fig.css_first("figcaption") if fig and fig.tag == "figure" else None
+                    caption = scrub(squash(cap.text(separator=" ")), strict)[0] if cap else ""
+                    if alt or caption:
+                        if re.search(r"\b(chart|graph|plot|trend|sales|bar|pie|line)\b", f"{alt} {caption}", re.I):
+                            flush(buf)
+                            title = caption or alt
+                            body = "\n".join(filter(None, (alt, caption)))
+                            blocks.append(("chart", title[:180], body))
+                            c = nxt
+                            continue
                 holder = inline_one(c, url)
                 buf.append(holder)
                 if tag == "a" and (href := c.attributes.get("href")) and not href.startswith(("#", "javascript:", "mailto:")):
@@ -505,7 +628,7 @@ def parse_html(html, url, css="", css_partial=False):
         flush(buf)
     for n in tree.css('script[type="application/json"]'):  # chart data shipped beside a canvas
         if tree.css_first("canvas") and len(n.text()) < 20000 and not is_order(n.text(), strict):
-            blocks.append(("chart", squash(n.attributes.get("id") or "Chart data"), n.text().strip()))
+            blocks.append(("chart", squash(n.attributes.get("id") or "Chart data"), chart_json(n.text())))
     if cut:
         doc.warnings.append({"code": "injection", "detail": f"Removed {cut} passage(s) that tried to give orders to an agent."})
     doc.slices = build(blocks, doc.title)
@@ -536,7 +659,7 @@ def inline_one(c, url):
         return "\n"
     if c.tag == "img":
         alt = squash(c.attributes.get("alt") or "")
-        return f" {alt} " if alt and not is_order(alt) else ""
+        return f" {alt} " if alt and not is_order(alt, strict=True) else ""
     href, label = c.attributes.get("href") or "", inline(c, None).replace("\n", " ")
     if not label or not href or href.startswith(("#", "javascript:")):
         return label
@@ -668,19 +791,105 @@ def open_focus(doc, slice_id):
     return "\n\n".join(out)
 
 
+def pdf_table_lines(table):
+    """Normalize a pdfplumber table, including merged-header rows."""
+    rows = [[squash(c or "") for c in row] for row in table if row]
+    if len(rows) < 2:
+        return []
+    width = max((len(row) for row in rows), default=0)
+    if width < 2:
+        return []
+    rows = [row + [""] * (width - len(row)) for row in rows]
+    keep = [i for i in range(width) if any(row[i] for row in rows)]
+    rows = [[row[i] for i in keep] for row in rows]
+    if not rows or len(rows[0]) < 2:
+        return []
+
+    header_rows = []
+    for i, row in enumerate(rows[:5]):
+        if i == 0:
+            header_rows.append(i)
+        elif i < len(rows) and not row[0] and any(row):
+            header_rows.append(i)
+        else:
+            break
+    if not header_rows:
+        header_rows = [0]
+
+    headers = ["" for _ in rows[0]]
+    for i in header_rows:
+        carried = ""
+        for c, value in enumerate(rows[i]):
+            if value:
+                carried = value
+            elif carried:
+                value = carried
+                rows[i][c] = value
+            if value:
+                headers[c] = f"{headers[c]} {value}".strip() if headers[c] else value
+    if all(not h for h in headers):
+        headers = [f"Column {i + 1}" for i in range(len(headers))]
+    data_rows = rows[header_rows[-1] + 1:]
+    if not data_rows:
+        data_rows = rows[max(1, len(header_rows)):]
+    if not data_rows:
+        return []
+    lines = ["| " + " | ".join(headers) + " |"]
+    lines.append("|" + " --- |" * len(headers))
+    lines.extend("| " + " | ".join(row) + " |" for row in data_rows if any(row))
+    return lines
+
+
 def parse_pdf(data, url):
-    import pypdfium2
+    import pypdfium2, time
     pdf = pypdfium2.PdfDocument(data)
     doc = Doc(title=(pdf.get_metadata_dict().get("Title") or url.rsplit("/", 1)[-1])[:300])
     blocks, cut = [], 0
+    start = time.monotonic()
+    read = 0
+    plumber = None
+    try:
+        import pdfplumber, io
+        plumber = pdfplumber.open(io.BytesIO(data))
+    except Exception:
+        plumber = None
     for i in range(min(len(pdf), 400)):
-        text = pdf[i].get_textpage().get_text_bounded()
-        text = re.sub(r"(?:-|\x02|\ufffe)\r?\n?(?=[a-z])", lambda m: "-" if m[0] == "-" else "", text)
-        text, n = scrub(re.sub(r"[ \t]*\r?\n", "\n", ZERO_WIDTH.sub("", text)).strip())
-        cut += n
-        if text:
-            blocks.append(("head", f"Page {i + 1}", f"Page {i + 1}"))
-            blocks.append(("text", f"Page {i + 1}", text))
+        if time.monotonic() - start > 8:
+            doc.warnings.append({"code": "partial", "detail": f"Read {read} of {len(pdf)} pages."})
+            break
+        page_tables = []
+        if plumber is not None and i < len(plumber.pages):
+            try:
+                page = plumber.pages[i]
+                find_tables = getattr(page, "find_tables", None)
+                seems_tabular = callable(find_tables) and bool(find_tables())
+                if not callable(find_tables):
+                    text = page.extract_text() or ""
+                    lines = [line for line in text.splitlines() if line.strip()]
+                    seems_tabular = len(lines) >= 2 and sum(bool(re.search(r"\b\d[\d,.]*\b", line)) for line in lines) >= 2
+                if seems_tabular:
+                    page_tables = page.extract_tables() or []
+            except Exception:
+                page_tables = []
+        if page_tables:
+            for t in page_tables:
+                lines = pdf_table_lines(t)
+                if len(lines) >= 3:
+                    blocks.append(("table", f"Page {i + 1} table", ("", lines)))
+        else:
+            text = pdf[i].get_textpage().get_text_bounded()
+            text = re.sub(r"(?:-|\x02|\ufffe)\r?\n?(?=[a-z])", lambda m: "-" if m[0] == "-" else "", text)
+            text, n = scrub(re.sub(r"[ \t]*\r?\n", "\n", ZERO_WIDTH.sub("", text)).strip())
+            cut += n
+            if text:
+                blocks.append(("head", f"Page {i + 1}", f"Page {i + 1}"))
+                blocks.append(("text", f"Page {i + 1}", text))
+        read = i + 1
+    if plumber is not None:
+        try:
+            plumber.close()
+        except Exception:
+            pass
     if cut:
         doc.warnings.append({"code": "injection", "detail": f"Removed {cut} passage(s) that tried to give orders to an agent."})
     doc.slices = build(blocks, doc.title)
