@@ -224,7 +224,7 @@ BACK = re.compile(r"^(?:.* > )?(?:references?|notes?|citations?|sources?|bibliog
 WINDOW, FOCUS = 80, 420  # tokens
 SENTENCE, BRIEF, HOLDING = 40, 220, 140  # the same, on a page that is the one source; a question about a cited case wants one holding
 FACT = 16  # tokens a line, at most, in a list of facts
-ENOUGH = 100  # tokens
+ENOUGH, ONE = 100, 100  # tokens after which a passage must cover something new; the same for a cited case
 NEW = 0.5  # how much a passage gains when it covers a part of the question that the others leave open
 SHORT = 200  # a section or table up to this size is not cut
 TITLE = 40  # characters; the agent pays for these too
@@ -270,7 +270,7 @@ def rows_for(query, s, page=""):
         if len(lines[i]) < 400 and POINTER.match(lines[i]):
             continue
         if not any(re.search(r"\d", c) for c in cells if c != label):
-            group = i if label else group
+            group = i if label and not any(c for c in cells if c != label) else group
             continue
         hit = words & want
         if hit:
@@ -318,8 +318,9 @@ def likely(query, doc, units):
     asks = [a for q, a in ASKS if q.search(query)]
     lead = [s.id for s in doc.slices if s.kind == "section" and extract.tokens(s.content) > 60 and not BACK.search(s.title)][:3]
     court = re.search(r"\bmajority\b|\bopinion of the court\b|\bholding\b", query, re.I) and not re.search(r"\bdissent|\bconcur", query, re.I)
+    cited = CITATION.search(query)  # a question put to the court is not its holding
     aside = lambda s: BACK.search(s.title) or court and re.match(r"(?:.* > )?(?:dissent|concur)", s.title, re.I)  # not what the court held
-    return [0.5 * x / peak + 0.5 * sum(bool(a.search(t[:4000])) for a in asks) - 0.5 * bool(aside(s)) + 0.1 * (s.id in lead) for x, (s, _, _, t) in zip(lex, units)]
+    return [0.5 * x / peak + 0.5 * sum(bool(a.search(t[:4000])) for a in asks) - 0.5 * bool(aside(s) or cited and t.rstrip(" \"\u201d)").endswith("?")) + 0.1 * (s.id in lead) for x, (s, _, _, t) in zip(lex, units)]
 
 
 def table_fit(query, doc):
@@ -370,6 +371,12 @@ def variant(query, title, text):
     return any(a in names and b.lower() not in known for a, b in re.findall(r"\b([A-Z]\w+) (?=([A-Z]\w+))", text[:120]))
 
 
+def clip(title, brief):
+    """A title cut between words. A table says its own title, so with one entry in the outline a few words do."""
+    most = TITLE * (0.6 if brief else 1)
+    return title if len(title) <= most else title[:int(most)].rsplit(" ", 1)[0]
+
+
 def focus(query, doc, ranked, role=False, brief=False):
     """The few lines of the page that bear most on the query, word for word, as one slice. None when the page is short already. Brief: this page is the one source, so a few exact sentences do."""
     if not doc.slices:
@@ -386,8 +393,8 @@ def focus(query, doc, ranked, role=False, brief=False):
     if fits and not role:
         worth, s, rows = max(fits, key=lambda x: x[0])
         if rows and (ranked[0].kind == "table" or worth > 1.9):
-            ref = extract.focus_id([(s.id, rows)])
-            return {"slice_id": ref, "kind": "table", "title": s.title[:TITLE], "tokens": extract.tokens(extract.open_focus(doc, ref))}
+            ref = extract.focus_id([(s.id, rows)]) + "." * brief
+            return {"slice_id": ref, "kind": "table", "title": clip(s.title, brief), "tokens": extract.tokens(extract.open_focus(doc, ref))}
     units = windows(doc, SENTENCE if brief else WINDOW)
     if not units:
         return None
@@ -410,7 +417,8 @@ def focus(query, doc, ranked, role=False, brief=False):
     asked = {w: math.log(1 + len(top) / n) for w in set(content_words(stems(short))) if (n := sum(w in h for h in has.values()))}  # rare words say more
     news = lambda i: sum(v for w, v in asked.items() if w in has[i] and w not in seen) / (sum(asked.values()) or 1)
     picks, used, told, seen = {}, 0, [], set()
-    budget = FOCUS if not brief else HOLDING if CITATION.search(query) else BRIEF
+    cited = bool(CITATION.search(query))
+    budget, enough = FOCUS if not brief else HOLDING if cited else BRIEF, ONE if cited else ENOUGH
     if entry := defined(query, doc):
         text = extract.part(*entry)
         picks, used, told = {entry[0].id: entry[1]}, extract.tokens(text), [set(content_words(text))]
@@ -423,7 +431,7 @@ def focus(query, doc, ranked, role=False, brief=False):
         n, words = extract.tokens(text if s.id in picks else head + text), set(content_words(text))
         if any(len(words & t) > 0.6 * len(words) for t in told):  # a summary and the text it sums up say the same thing
             continue
-        if brief and used >= ENOUGH and s.id not in picks and not news(i):  # a new place that adds nothing asked for
+        if brief and used >= enough and s.id not in picks and not news(i):  # a new place that adds nothing asked for
             break
         if used and used + n > budget:
             if brief:
@@ -441,8 +449,8 @@ def focus(query, doc, ranked, role=False, brief=False):
         used += n
         told.append(words)
         seen |= has[i]
-    ref, first = extract.focus_id(list(picks.items())), next(s for s in doc.slices if s.id == next(iter(picks)))
-    return {"slice_id": ref, "kind": "section", "title": first.title.split(': ')[0].split(' > ')[-1][:TITLE], "tokens": extract.tokens(extract.open_focus(doc, ref))}
+    ref, first = extract.focus_id(list(picks.items())) + "." * brief, next(s for s in doc.slices if s.id == next(iter(picks)))
+    return {"slice_id": ref, "kind": "section", "title": clip(first.title.split(': ')[0].split(' > ')[-1], brief and first.kind == "table"), "tokens": extract.tokens(extract.open_focus(doc, ref))}
 
 
 # ---------- web search ----------

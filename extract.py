@@ -572,16 +572,15 @@ def parse_html(html, url, css="", css_partial=False):
                         cells = [scrub(x, strict) for x in r]
                         clean.append([x for x, _ in cells])
                         nonlocal_cut(sum(k for _, k in cells))
-                    if clean and is_order(" ".join(x for r in clean for x in r if x), strict):  # split over several rows
-                        nonlocal_cut(1)
-                        clean = []
+                    clean, k = whole_rows(clean, strict)
+                    nonlocal_cut(k)
                     if len(clean) > 1 and len(clean[0]) > 1:
                         cap = c.css_first("caption")
                         lead, k = scrub(squash(cap.text(separator=" ")), strict) if cap else ("", 0)
                         nonlocal_cut(k)
                         near = [x for t in recent[-6:] for x in t.split("\n") if len(x) < 200 and not FURNITURE.search(x)]
                         unit = next((x for x in reversed(near) if UNITS.search(x)), "")
-                        near = [x for x in near if 6 < len(x) and x != unit and not re.fullmatch(r"[\W\d]+", x)]
+                        near = [x for x in near if 6 < len(x) and x != unit and "](" not in x and not re.fullmatch(r"[\W\d]+", x)]
                         name = next((x for x in near if re.search(r"statements?|sheets?|schedule|summary|table", x, re.I)), near[-1] if near else "")
                         title = lead or name or (path[-1][1] if path else "Table")
                         if path and path[-1][1] in PARTS or re.match(r"\W*v \W*t \W*e\b", clean[0][0]):  # a box of links
@@ -594,6 +593,9 @@ def parse_html(html, url, css="", css_partial=False):
                         ):
                             title = "Consolidated Balance Sheets"
                         note = "" if not unit or unit in title else unit
+                        if scrub(" ".join([title, note, *filter(None, clean[0]), *filter(None, clean[min(1, len(clean) - 1)])]), strict)[1]:  # begun above the table
+                            title, note = path[-1][1] if path else "Table", ""
+                            nonlocal_cut(1)
                         blocks.append(("table", title[:180], (note, table_md(clean))))
                         recent.clear()
                     else:
@@ -683,6 +685,19 @@ def parse_html(html, url, css="", css_partial=False):
 
 PARTS = ("Navigation", "Footnotes")
 OPINION = re.compile(r"(?:(?:lead|majority|plurality|unanimous|per|curiam|combined|concurrence|concurring|dissent|dissenting|in|part|and|rehearing|remittitur|seriatim|addendum)(?:-|$)){1,8}")
+
+
+def whole_rows(rows, strict):
+    """A table without the rows that together hold an order, read along the rows or down a column. Quoted attacks stay."""
+    said = lambda part: scrub(" ".join(x for r in part for x in r if x), strict)[1] or any(scrub(" ".join(filter(None, col)), strict)[1] for col in itertools.zip_longest(*part))
+    if not rows or not said(rows):
+        return rows, 0
+    for size in (2, 3, 4):
+        bad = {j for i in range(len(rows) - size + 1) if said(rows[i:i + size]) for j in range(i, i + size)}
+        rest = [r for i, r in enumerate(rows) if i not in bad]
+        if bad and not said(rest):
+            return rest, 1
+    return [], 1
 
 
 def is_contents(n):
@@ -827,8 +842,9 @@ def part(s, picks, links=False):
     if s.kind == "table":
         head = table_head(all_)
         rows = [all_[i] for i in sorted(picks) if head <= i < len(all_)]
-        lead, names = [x for x in all_[:head] if not x.startswith("|")], [x for x in all_[:head] if x.startswith("|")]
-        text = "\n".join([ENDS.split(x)[0] if len(x) > 120 else x for x in lead] + filled(names, rows))
+        lead, names = [x for x in all_[:head] if x and not x.startswith("|")], [x for x in all_[:head] if x.startswith("|")]
+        lead = [y for x in lead if (y := ENDS.split(x)[0] if len(x) > 120 else x) and not (len(y) > 80 and y.endswith(".") and not UNITS.search(y))]  # a long sentence is the text above, not a title
+        text = "\n".join([*lead, "", *filled(names, rows)]).strip()
         flat = squash(re.sub(r"\|(?: ?:?-+:? ?\|)*", " ", text))  # what a reader sees when the cells run together
         return s.content if is_order(text) or is_order(flat) else text  # leaving out rows, columns or sentences must not make a new order
     out, last = [], None
@@ -863,7 +879,7 @@ def held(slice_id):
     out = []
     if len(slice_id) > 1000:  # ours are far shorter
         return None
-    for ref in slice_id.split("+"):
+    for ref in slice_id.removesuffix(".").split("+"):
         name, _, spans = ref.partition("~")
         if not re.fullmatch(r"\d{1,6}(?:-\d{1,6})?(?:,\d{1,6}(?:-\d{1,6})?)*", spans):
             return None
@@ -877,21 +893,33 @@ def picked(s, ends):
     return [i for i in range(len(pieces(s))) if any(e[0] <= i <= e[-1] for e in ends)]
 
 
+def tight(m):
+    """A table line without padding: the agent pays for spaces and rulers too."""
+    return re.sub(r" *(?<!\\)\| *", "|", re.sub(r"(?<=\| )-{3,}(?= \|)", "-", m[0]))
+
+
 def open_focus(doc, slice_id):
+    """The pieces an ID names. A dot at its end: the page was the only result, so the agent has just read its title, and the first heading in the outline."""
     by_id, out, last = {s.id: s for s in doc.slices}, [], None
+    known = slice_id.endswith(".")
     short, refs = is_short(doc), held(slice_id)
     if not refs or any(name not in by_id for name, _ in refs):
         return None
-    title = re.sub(r" [|\u2013\u2014-] (?:[\w-]{1,40}\.){1,4}[a-z]{2,8}$", "", squash(scrub(doc.title)[0])[:90])  # "Pump guide | pumps.example"
+    title = re.sub(r" [|\u2013\u2014-] (?:Wikipedia|(?:[\w-]{1,40}\.){1,4}[a-z]{2,8})$", "", squash(scrub(doc.title)[0])[:90])  # "Pump guide | pumps.example"
     for name, ends in refs:
         s = by_id[name]
         *above, head = s.title.split(": ")[0].split(" > ")
         text, head = part(s, picked(s, ends), short), " > ".join([x for x in above if x not in (doc.title, title) and not re.match(r"\d", x)] + [head])  # the page's own title and "4.2." add nothing to "4.2.2."
         if s.kind == "table" and out and text.split("\n")[0] in out[-1]:  # the line above a table is also its title
             text = text.partition("\n")[2].strip()
+        if known and not out:
+            text = text.removeprefix(f"## {head.split(' > ')[-1]}\n") or text
+            last = head
         out.append(text if s.kind == "table" or text.startswith("## ") or head in (last, doc.title) else f"## {head}\n{text}")
         last = head
-    text = "\n\n".join(out)
+    text = re.sub(r"^\|.*\|$", tight, "\n\n".join(out), flags=re.M)
+    if known or re.fullmatch(r"[\w.-]*\d[\w.-]*|Document", title):  # a file name says nothing
+        return text
     return text if re.split(r" [|\u2013\u2014-] ", title)[0].lower() in text.lower() else f"# {title}\n\n{text}"  # a piece on its own must say what it is about
 
 

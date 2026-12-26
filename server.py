@@ -124,7 +124,7 @@ async def do_inspect(body):
     ranked = await asyncio.to_thread(rank_slices, query, doc.slices, 20 if small else OUTLINE)
     outline = [{"slice_id": s.id, "kind": s.kind, "title": s.title[:TITLE], "tokens": extract.tokens(s.content)} for s in ranked]
     best = await asyncio.to_thread(focus, query, doc, ranked, bool(role), alone and not role)
-    if best and "~" in best["slice_id"] and not small and (best["kind"] == "table" or alone and not role):
+    if best and "~" in best["slice_id"] and (not small and best["kind"] == "table" or alone and not role):
         outline = [best]  # the agent pays for every line here; the ID says what is around it: s12~3 is part of s12, which /open takes too
     elif best:
         by_id = {s.id: s for s in doc.slices}

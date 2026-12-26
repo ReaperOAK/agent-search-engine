@@ -80,8 +80,8 @@ async def sec(fetcher, query):
             files = {f["name"]: int(f["size"] or 0) for f in ((await load(fetcher, folder + "/index.json") or {}).get("directory", {}).get("item", [])) if re.search(r"\.html?$", f["name"]) and not f["name"].startswith("R")}
             largest = max(files, key=files.get, default=main)
             main = largest if files.get(largest, 0) > 2 * files.get(main, 0) else main
-        out.append({"url": f"{folder}/{main}", "title": f"{subs['name']} Form {form} for the period ended {report}",
-                    "date": filed, "trust": 0.99, "why": f"Original {form} filed with the SEC.", "text": query, "primary": 2, "alone": sure})
+        out.append({"url": f"{folder}/{main}", "title": f"{subs['name']} {form} {report}",
+                    "date": filed, "trust": 0.99, "why": f"The filing itself.", "text": query, "primary": 2, "alone": sure})
     return out
 
 
@@ -98,7 +98,7 @@ async def recent_opinion(fetcher, query, vol):
             sides = [parties(x) for x in c["name"].split(" v. ")]
             if str((c.get("citation") or {}).get("volume")) == vol and all(x & asked for x in sides) and re.fullmatch(r"[\w-]{3,12}", c.get("docket_number") or ""):
                 return [{"url": f"https://www.law.cornell.edu/supremecourt/text/{c['docket_number']}", "title": f"{c['name']}, No. {c['docket_number']}", "date": None, "trust": 0.95,
-                         "why": "Full text of the opinion.", "text": query, "primary": 2}]
+                         "why": "The opinion itself.", "text": query, "primary": 2}]
     return []
 
 
@@ -115,7 +115,7 @@ async def case_law(fetcher, query):
             if any(x["cite"].split()[-1] == page and x["cite"].startswith(vol) for x in c["citations"]):
                 out.append({"url": f"https://static.case.law/{slug}/{vol}/html/{c['file_name']}.html", "title": f"{c['name_abbreviation']}, {vol} {rep} {page}",
                             "date": c["decision_date"] if len(c["decision_date"]) == 10 else None, "trust": 0.97,
-                            "why": "Full text of the opinion.", "text": query, "primary": 2})
+                            "why": "The opinion itself.", "text": query, "primary": 2})
     return out
 
 
