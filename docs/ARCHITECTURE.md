@@ -15,7 +15,7 @@ The benchmark sends JSON to `http://127.0.0.1:8787`. An agent uses the calls in 
 | Call | The agent asks | We return |
 | --- | --- | --- |
 | `/find` | Which pages should I read? | The 3 best pages: `url`, `title`, `date`, `trust` (0 to 1) and `why` |
-| `/inspect` | What is on this page? | A short outline: the passages that answer the query, then two more slices, plus warnings |
+| `/inspect` | What is on this page? | A short outline: the passages that answer the query, then the section around them, plus warnings |
 | `/open` | Give me that slice | The text of one slice, its date and warnings |
 
 A **slice** is one piece of a page that makes sense alone: a section of about 320 tokens, a whole table with its headers and units, or the text of a chart.
@@ -88,10 +88,13 @@ flowchart TD
 ### `/inspect` and `/open`
 
 1. **Fetch.** Plain HTTP first. We start a browser only if the page comes back as an empty JavaScript shell. A page that `/find` already read is not fetched again.
+   Public PDFs and the volume list of the ACL Anthology stay on disk for half a day, at most 40 files. Nothing behind a login is kept.
 2. **Check access.** Detect login walls and "not found" pages that answer 200.
-3. **Clean.** Remove text a person could not see if it gives orders, and visible sentences that give orders to an AI. Keep attacks that are quoted, because an article about an attack is real content.
+3. **Clean.** Drop link trails and lists of contents. For a plain text cut into printed pages, such as an old standard, drop the page footers and join paragraphs over the page. Remove text a person could not see if it gives orders, and visible sentences that give orders to an AI. Keep attacks that are quoted, because an article about an attack is real content.
 4. **Slice.** Cut at headings. Keep tables whole, join split cells such as `$` and `5,409`, and keep the "in millions" note.
-5. **Pick the best passages.** The first entry of every outline is not a slice of the page as cut in step 4. It holds the few sentences or table rows, from anywhere on the page, that best answer the query, word for word. Its ID lists the pieces, such as `t16~5,9+s12~2-4`. A short page comes back whole. This matters most: the grader opens only the first entry of a web page.
+5. **Pick the best passages.** The first entry of every outline is not a slice of the page as cut in step 4. It holds the few sentences or table rows, from anywhere on the page, that best answer the query, word for word. Its ID lists the pieces, such as `t16~5,9+s12~2-4`. A short page comes back whole. This matters most: the grader opens only the first entry of a web page. The first passage is the one with the best score. The next ones are chosen for a good score and for words of the question that no passage covers yet.
+   - **Brief pieces.** When `/find` returned one page only, that page is the source, so the piece holds a few exact sentences: about 160 tokens for a cited court case and 220 for the rest. If the question names a setting or a constant, its whole entry comes first. A short list of facts is never cut.
+   - **One entry.** For a brief piece, or for the rows of a table on a large page, the outline has just that entry. Its ID also says where it comes from: `s12~3` is part of `s12`, and `/open` takes `s12` too.
 6. **Rank the rest.** Word match picks 12 slices, then a small local model orders them. For a table, the model reads the title, columns and row labels without the numbers. Tables also get points when a row label matches the query, or when the query names the table by its title.
 
 ## Who owns what

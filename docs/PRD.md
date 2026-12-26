@@ -1,6 +1,6 @@
 # PRD: Tiffin, a search engine for agents
 
-Event: Hack the Flame 2.0, Track 1 (Produck). Last updated: 26 Dec 2026, 19:10 IST.
+Event: Hack the Flame 2.0, Track 1 (Produck). Last updated: 27 Dec 2026, 02:40 IST.
 New here? Read [ARCHITECTURE.md](ARCHITECTURE.md) first. It explains what the product does.
 
 ## Problem
@@ -18,18 +18,19 @@ Win the track. That needs two things:
 
 ## Where the others are
 
-[Leaderboard](https://bench.hack.produck.dev/board/flame) at 21:41 IST, out of 55 tasks:
+[Leaderboard](https://bench.hack.produck.dev/board/flame) at 02:31 IST on 27 December, out of 55 tasks:
 
 | Engine | Solved | Median tokens |
 | --- | --- | --- |
-| **Tiffin (us, run 15)** | **54** | **534** |
-| Ledger | 54 | 717 |
-| Horsepower | 54 | 1,271 |
-| Slice | 49 | 2,247 |
+| **Tiffin (us, run 18)** | **54** | **265** |
+| Ledger | 54 | 278 |
+| Ledger (another team) | 54 | 302 |
+| Slay Search | 54 | 462 |
+| outliers | 53 | 219 |
 
 What this tells us:
 
-- We share first place on tasks solved, with fewer tokens. Our only open failure is one role search (blocker 9, 3 of 4).
+- We share first place on tasks solved, with the fewest tokens of those teams. The lead is 13 tokens, and outliers would pass us with one more task. Our only open failure is one role search (blocker 9, 3 of 4).
 - The practice board is nearly full, so questions we have not seen matter more now than the last practice task.
 - Every run is listed in [RUNS.md](RUNS.md).
 

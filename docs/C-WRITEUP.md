@@ -21,6 +21,7 @@ Tiffin never writes an answer. A small ranking model runs on the laptop's proces
 1. **Finding the page was half the work.** In run 1 we solved 12 of 40 tasks, and 19 of the 28 failures were a missing fact. The answer was often on the page, but in our second or third piece, and the grader opened only the first. Putting the answering sentences first cut the median from 11,235 to 2,078 tokens in one run.
 2. **More sources can make a result worse.** Copies and retellings next to an official page appeared to cost us tasks. When we find the source itself, we now leave the copies out. When a question names its source exactly, we return that one page, which cut the median from 756 to 545 tokens.
 3. **Speed decides correctness.** Seven tasks in run 2 failed because time ran out before they reached our server. Reading pages in worker processes cut the run from 7 minutes to 2.5.
+4. **Short is easy, short and complete is not.** In run 16 we halved the tokens and lost eight tasks, because brief pieces held half sentences and page furniture. After we fixed how sentences are cut and what counts as text, run 18 had all eight back at 265 tokens.
 
 ## How we used Produck
 
@@ -30,6 +31,7 @@ Questions such as "the newest Java LTS release on this date" need the official a
 | --- | --- | --- |
 | 1 | We searched for a workflow first and found none that fits. After the work was reviewed, we saved it as `add-official-release-source`: show the miss, check the official address, find the general cause, write a failing test, make the smallest fix, run every test, check live on two dates | PHP 8.4, Node.js LTS, .NET and Laravel, [pull request 2](https://github.com/ReaperOAK/agent-search-engine/pull/2) |
 | 2, new, with none of our earlier conversation | It found the saved workflow and followed it | Java, Angular and TypeScript in 7 minutes, [pull request 4](https://github.com/ReaperOAK/agent-search-engine/pull/4) |
+| 3, new again | It found the workflow and followed it for seven products. The live check on two dates caught an error that the tests had missed | Swift, MySQL, Redis, Ubuntu, Debian, WordPress and Symfony in 17 minutes, [pull request 5](https://github.com/ReaperOAK/agent-search-engine/pull/5) |
 
 What the reuse gave us: the second session checked addresses before it wrote code, and looked for the general cause before it added a product. That turned "Angular 19 is missing" into a fix for every project that changed how it writes its tags.
 
@@ -49,10 +51,13 @@ What did not work: the workflow said an address that answers 200 is good, but on
 | 10 | 54 of 55 | 756 |
 | 14 | 54 of 55 | 545 |
 | 15 | 54 of 55 | 534 |
+| 16 | 46 of 55 | 271 |
+| 17 | 52 of 55 | 246 |
+| 18 | 54 of 55 | 265 |
 
 These are practice runs. The final score goes here after the final run. [RUNS.md](RUNS.md) lists what failed each time and why.
 
-The practice set does not show what happens with other questions, so we wrote 56 of our own about companies, court cases, standards and products that are not in it. The engine answered 42 of them at first and answers all 56 now. We fixed what those questions showed us, so 42 is the honest measure of a first try, and 56 shows that the fixes hold.
+The practice set does not show what happens with other questions, so we wrote 56 of our own about companies, court cases, standards and products that are not in it. The engine answered 42 of them at first. We fixed what those questions showed us, so 42 is the honest measure of a first try. Later we wrote 56 more that no fix had seen, and the engine answered 50 at the first try. In our latest check it answers 55 of the first set and 51 of the second.
 
 ## Known limits
 

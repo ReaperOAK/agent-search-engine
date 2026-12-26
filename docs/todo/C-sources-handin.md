@@ -58,14 +58,14 @@ python ask.py "newest Go release as of March 1 2025 official Go blog"
 **Today**
 
 - [ ] Ask on the Produck Discord: is the deadline 11:00 or 17:00 IST? Where do we hand in? Does turning telemetry off affect the build trace?
-- [ ] **Do this first: judges look at the build trace.** Accept the track terms on the event page, pair the plugin with the team, run `/draw-theme`, then `produck check`
+- [x] **Do this first: judges look at the build trace.** Accept the track terms on the event page, pair the plugin with the team, run `/draw-theme`, then `produck check`
 - [x] Set up the Produck plugin in a separate Claude profile with no work history. It reads your prompts and tool calls and sends masked workflow data to Produck
-- [ ] Save at least one workflow from this build and reuse it. Judges look at the build trace and at reuse
+- [x] Save at least one workflow from this build and reuse it. It was reused in two new sessions (pull requests 4 and 5)
 - [x] Start the write-up from [RUNS.md](../RUNS.md). It already says what broke and what fixed it
 
 **27 December, 08:00–10:00**
 
-- [ ] Write-up, one page: the problem, what we built, three things that surprised us, how we used Produck, our score
+- [x] Write-up, one page (add the final score after the final run): the problem, what we built, three things that surprised us, how we used Produck, our score
 - [ ] Final scores and the diagram in the README
 - [ ] Read everything once as a judge who has never seen the project
 
