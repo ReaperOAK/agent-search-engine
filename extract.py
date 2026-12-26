@@ -393,10 +393,10 @@ def chart_json(text):
             notes.append(f"{key}: {x}")
 
     def tidy(x):
-        """What we return must read the same as what we check, so no line breaks or control letters stay inside a string."""
+        """What we return must read the same as what we check, so line breaks and other odd spacing become plain spaces."""
         if isinstance(x, dict):
             return {tidy(k): tidy(v) for k, v in x.items()}
-        return [tidy(v) for v in x] if isinstance(x, list) else "".join(filter(str.isprintable, squash(x))) if isinstance(x, str) else x
+        return [tidy(v) for v in x] if isinstance(x, list) else squash("".join(c if c.isprintable() else " " for c in ZERO_WIDTH.sub("", x))) if isinstance(x, str) else x
 
     try:
         data = tidy(json.loads(text))
@@ -569,7 +569,8 @@ def parse_html(html, url, css="", css_partial=False):
     for n in tree.css('script[type="application/json"]'):  # chart data shipped beside a canvas
         if tree.css_first("canvas") and len(n.text()) < 20000:
             data, said = chart_json(n.text())
-            if any(is_order(s, True) for s in (data, " ".join(said), *said)):  # no visitor sees this text, so softer orders count too  # quote marks in data are not reported speech, so nothing is spared
+            runs = {" ".join(said[i:i + size]) for size in (1, 2, 3) for i in range(len(said))}  # an order can be split over neighbours
+            if any(is_order(s, True) for s in (data, " ".join(said), *runs)):  # no visitor sees this text, so softer orders count too  # quote marks in data are not reported speech, so nothing is spared
                 nonlocal_cut(1)
             elif data:
                 blocks.append(("chart", scrub(squash(n.attributes.get("id") or ""), strict)[0] or "Chart data", data))
