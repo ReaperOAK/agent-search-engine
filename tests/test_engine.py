@@ -511,6 +511,55 @@ def test_a_python_proposal_is_found_by_what_it_is_about():
     assert ask("Python proposal zebra") == [] and ask("Python decorators on functions") == []
 
 
+def ask_releases(label, name, series, pages, aliases=()):
+    """Ask the releases source with a saved product list, saved lifecycle data and the announcement pages that exist."""
+    listed = [{"name": name, "label": label, "aliases": list(aliases)}, {"name": "aspnet", "label": "ASP.NET", "aliases": []}]
+    saved = Saved({sources.EOL: json.dumps({"result": listed}), f"{sources.EOL}{name}/": json.dumps({"result": {"releases": series}})} | dict.fromkeys(pages, "<title>Notes</title>"))
+    return lambda q: [r["url"] for r in asyncio.run(sources.releases(saved, q))]
+
+
+def test_stale_value_lts_is_judged_on_the_day_asked_and_a_date_is_not_a_version():
+    row = lambda v, day, lts=None: {"name": v, "releaseDate": day, "isLts": bool(lts), "ltsFrom": lts}
+    series = [row("24", "2025-05-06", "2025-10-28"), row("23", "2024-10-16"), row("22", "2024-04-24", "2024-10-29"), row("20", "2023-04-18", "2023-10-24"), row("1", "2015-01-20")]
+    url = "https://nodejs.org/en/blog/release/v{}.0.0".format
+    ask = ask_releases("Node.js", "nodejs", series, map(url, (24, 23, 22, 20, 1)), ["node"])
+    assert ask("newest Node.js LTS release as of March 1 2025") == [url(22), url(20)]  # the 1 in the date is not version 1
+    assert ask("newest Node.js LTS release as of 1 June 2025") == [url(22), url(20)]  # 24 was out, but not LTS yet
+    assert ask("newest Node.js LTS release as of 2025-11-01") == [url(24), url(22)]
+    assert ask("the Node.js LTS release before the newest as of March 1 2025") == [url(20), url(22)]
+    assert ask("newest Node.js release as of March 1 2025") == [url(23), url(22)]
+
+
+def test_wrong_source_php_announcement_at_either_address():
+    row = lambda v, day: {"name": v, "releaseDate": day, "isLts": False, "ltsFrom": None}
+    old, new = "https://www.php.net/releases/8_3_0.php", "https://www.php.net/releases/8.4/en.php"
+    ask = ask_releases("PHP", "php", [row("8.4", "2024-11-21"), row("8.3", "2023-11-23")], [old, new])
+    assert ask("PHP 8.4 initial release announcement") == [new]
+    assert ask("PHP 8.3 initial release announcement") == [old]
+    assert ask("newest PHP release as of March 1 2025") == [new, old]
+    assert ask("newest PHP release as of March 1 2024") == [old]
+
+
+def test_wrong_source_a_product_is_known_without_its_maker():
+    row = lambda v, day, lts=False: {"name": v, "releaseDate": day, "isLts": lts, "ltsFrom": None}
+    blog, notes = "https://devblogs.microsoft.com/dotnet/announcing-dotnet-{}/".format, "https://github.com/dotnet/core/blob/main/release-notes/6.0/6.0.0/6.0.0.md"
+    ask = ask_releases("Microsoft .NET", "dotnet", [row("9", "2024-11-12"), row("8", "2023-11-14", True), row("6", "2021-11-08", True)], [blog(9), blog(8), notes], ["dotnetcore"])
+    assert ask("newest .NET release as of March 1 2025") == [blog(9), blog(8)]
+    assert ask("newest .NET release as of March 1 2024") == [blog(8), notes]
+    assert ask("newest .NET LTS release as of March 1 2025") == [blog(8), notes]
+    assert ask(".NET 9.0 release announcement") == [blog(9)]
+    assert ask("newest ASP.NET release") == []
+
+
+def test_wrong_source_a_product_with_one_official_page_per_series():
+    link = "https://laravel.com/framework/docs/{}.x/releases".format
+    row = lambda v, day, to: {"name": v, "releaseDate": day, "isLts": False, "ltsFrom": None, "latest": {"name": f"{v}.49.2", "link": to}}
+    ask = ask_releases("Laravel", "laravel", [row("12", "2025-02-24", link(12)), row("11", "2024-03-12", link(11)), row("10", "2023-02-14", "https://laravel.com/changes")], [link(12), link(11), "https://laravel.com/changes"])
+    assert ask("newest Laravel release as of March 1 2025") == [link(12), link(11)]
+    assert ask("newest Laravel release as of 2025-01-15") == [link(11)]  # a page that names no series is not its release page
+    assert ask("the Laravel release before the newest as of March 1 2025") == [link(11), link(12)]
+
+
 def test_a_laureate_is_found_by_birthplace_and_an_organization_is_not_born(monkeypatch):
     def one(name, city, year, gender=None):
         who = {"fullName": {"en": name}, "gender": gender, "birth": {"place": {"city": {"en": city}}}} if gender else {"orgName": {"en": name}, "founded": {"place": {"city": {"en": city}}}}

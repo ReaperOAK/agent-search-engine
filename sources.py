@@ -119,7 +119,8 @@ ANNOUNCED = {
     "postgresql": ["https://www.postgresql.org/docs/release/{v}.0/"],
     "rust": ["https://blog.rust-lang.org/{day}/Rust-{v}.0/", "https://blog.rust-lang.org/{day}/Rust-{v}.0.html"],
     "kubernetes": ["https://kubernetes.io/blog/{day}/kubernetes-v{-}-release/"],
-    "php": ["https://www.php.net/releases/{_}_0.php"],
+    "php": ["https://www.php.net/releases/{_}_0.php", "https://www.php.net/releases/{v}/en.php"],
+    "dotnet": ["https://devblogs.microsoft.com/dotnet/announcing-dotnet-{v}/", "https://github.com/dotnet/core/blob/main/release-notes/{v}.0/{v}.0.0/{v}.0.0.md"],
     "sqlite": ["https://www.sqlite.org/releaselog/{_}_0.html"],
 }
 
@@ -140,20 +141,24 @@ async def releases(fetcher, query):
     if not re.search(r"\breleas|\bLTS\b|\bstable\b|\b(?:newest|latest) (?:[\w.]+ ){0,3}version", query, re.I):
         return []
     products = (await load(fetcher, EOL) or {}).get("result", [])
-    hits = [(len(n), p) for p in products for n in [p["label"], *p["aliases"], p["name"]]
-            if re.search(rf"(?<![\w.-]){re.escape(n)}(?![\w-])", query, 0 if len(n) < 4 or n == p["label"] else re.I)]
+    hits = [(len(n), p) for p in products for own in [p["label"].removeprefix("Microsoft ")]  # people say ".NET"
+            for n in [p["label"], own, *p["aliases"], p["name"]]
+            if re.search(rf"(?<![\w.-]){re.escape(n)}(?![\w-])", query, 0 if len(n) < 4 or n in (p["label"], own) else re.I)]
     if not hits:
         return []
     product = max(hits, key=lambda x: x[0])[1]
     name = product["name"]
     series = await sqlite_series(fetcher) if name == "sqlite" else (await load(fetcher, EOL + name + "/") or {}).get("result", {}).get("releases", [])
-    from extract import iso
-    asked = re.search(r"\b(?:as of|on|at|by|before) ([A-Z][a-z]+\.? \d{1,2},? \d{4}|\d{4}-\d\d-\d\d)", query)
+    from extract import DATE, iso
+    asked = re.search(rf"\b(?:as of|on|at|by|before) {DATE}", query)
     day = asked and iso(asked[1]) or date.today().isoformat()
     line = re.search(r"\b(\d+)\.x\b", query)
-    exact = {r["name"] for r in series if re.search(rf"(?<![\d.]){re.escape(r['name'])}(?![\d]|\.\d)", query)}
+    undated = re.sub(DATE, " ", query)  # a day of the month is not a version
+    exact = {r["name"] for r in series if re.search(rf"(?<![\d.]){re.escape(r['name'])}(?:\.0)*(?![\d]|\.\d)", undated)}
+    # isLts tells how things are today, so the day long-term support began decides when it is known
+    lts_from = lambda r: r.get("ltsFrom") or (r["releaseDate"] if r.get("isLts") else "9")
     series = [r for r in series if r.get("releaseDate") and r["releaseDate"] <= day and (not line or r["name"].split(".")[0] == line[1])
-              and (not re.search(r"\bLTS\b", query) or r.get("isLts") or (r.get("ltsFrom") or "9") <= day)]
+              and (not re.search(r"\bLTS\b", query) or lts_from(r) <= day)]
     by_name = {r["name"]: r for r in series if not exact or r["name"] in exact}
     order = newest_first(by_name)[:2]
     if EARLIER.search(query):
@@ -165,17 +170,20 @@ async def releases(fetcher, query):
         shapes = ANNOUNCED.get(name, [])
         urls = [u.format(v=v, _=v.replace(".", "_"), n=v.replace(".", ""), day=(first + timedelta(d)).strftime("%Y/%m/%d"), **{"-": v.replace(".", "-")})
                 for u in shapes for d in ((0, 1, -1) if "{day}" in u else (0,))]
-        latest = r.get("latest") or {}
-        if not shapes and latest.get("name") and latest["name"] in (latest.get("link") or ""):
-            urls += [latest["link"].replace(latest["name"], x) for x in (f"{v}.0", v, f"{v}.0.0")]
+        latest, what = r.get("latest") or {}, "first release"
+        link = latest.get("link") or ""
+        if not shapes and latest.get("name") and latest["name"] in link:
+            urls += [link.replace(latest["name"], x) for x in (f"{v}.0", v, f"{v}.0.0")]
+        elif not shapes and re.search(rf"(?<![\d.]){re.escape(v)}(?!\d|\.\d)", link):  # one page for the whole series
+            urls, what = [link], "release notes"
         got = await asyncio.gather(*(fetcher.get(u, render=False) for u in urls), return_exceptions=True)
-        return next((p.url for p in got if not isinstance(p, Exception) and p.status == 200), None), r["releaseDate"]
+        return next((p.url for p in got if not isinstance(p, Exception) and p.status == 200), None), r["releaseDate"], what
 
     out = []
-    for v, (url, when) in zip(order, await asyncio.gather(*map(notes, order))):
+    for v, (url, when, what) in zip(order, await asyncio.gather(*map(notes, order))):
         if url:
-            out.append({"url": url, "title": f"{product['label']} {v} first release", "date": when, "trust": 0.97,
-                        "why": f"Official notes for the first release of {product['label']} {v}.", "text": query, "primary": 2 - 0.1 * len(out)})
+            out.append({"url": url, "title": f"{product['label']} {v} {what}", "date": when, "trust": 0.97,
+                        "why": f"Official {'notes for the first release' if what == 'first release' else what} of {product['label']} {v}.", "text": query, "primary": 2 - 0.1 * len(out)})
     return out
 
 
