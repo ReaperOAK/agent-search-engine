@@ -1,30 +1,70 @@
 """Find: gather candidates, read them, then rank by relevance, role, first-hand evidence and age."""
 import asyncio, hashlib, json, math, os, re, threading, time
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from datetime import date
 from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urljoin, urlsplit, urlunsplit
 
 import bm25s
 import httpx
+import onnxruntime
 from flashrank import Ranker, RerankRequest
 
 import extract, sources
 from fetch import is_login_wall
 
-_ranker, _lock = None, threading.Lock()
+_ranker, _lock, _turns = None, threading.Lock(), threading.Semaphore(4)
+_pool, WORKERS = None, max(2, min(6, (os.cpu_count() or 4) // 2))
+
+
+async def work(job, *args):
+    """Run slow Python in another process: threads would take turns on one core."""
+    global _pool
+    if _pool is None:
+        _pool = ProcessPoolExecutor(WORKERS)
+    try:
+        return await asyncio.get_running_loop().run_in_executor(_pool, job, *args)
+    except BrokenProcessPool:
+        _pool = None
+        return await asyncio.to_thread(job, *args)
+
+
+async def warm_up():
+    """Start the workers and load the ranking model before the first request."""
+    await asyncio.gather(*(work(time.sleep, 0.3) for _ in range(WORKERS)), asyncio.to_thread(rerank, "ready", ["ready"]))
+
+
+async def read(page):
+    """The parsed page. Each page is parsed once, whoever asks."""
+    if page.doc is None or page.doc.done() and (page.doc.cancelled() or page.doc.exception()):
+        job = work(extract.parse_pdf, page.body, page.url) if page.is_pdf else work(extract.parse_html, page.text, page.url, page.css, page.css_partial)
+        page.doc = asyncio.ensure_future(job)
+    return await asyncio.shield(page.doc)
+
+
+def ranker():
+    global _ranker
+    with _lock:
+        if _ranker is None:
+            r = Ranker(model_name="ms-marco-MiniLM-L-12-v2", cache_dir=os.path.join(os.path.dirname(__file__), ".models"), max_length=256)
+            options = onnxruntime.SessionOptions()
+            options.intra_op_num_threads = 4
+            options.add_session_config_entry("session.intra_op.allow_spinning", "0")  # waiting threads must not hold a core
+            r.session = onnxruntime.InferenceSession(str(next(r.model_dir.glob("*.onnx"))), options)
+            _ranker = r
+    return _ranker
 
 
 def rerank(query, texts):
-    """Relevance of each text to the query, 0 to 1."""
-    global _ranker
+    """Relevance of each text to the query, 0 to 1. Texts of like length go together, so short ones are not padded to the longest."""
     if not texts:
         return []
-    with _lock:
-        if _ranker is None:
-            _ranker = Ranker(model_name="ms-marco-MiniLM-L-12-v2", cache_dir=os.path.join(os.path.dirname(__file__), ".models"), max_length=384)
-        out = _ranker.rerank(RerankRequest(query=query[:600], passages=[{"id": i, "text": t[:1600]} for i, t in enumerate(texts)]))
-    scores = [0.0] * len(texts)
-    for r in out:
-        scores[r["id"]] = float(r["score"])
+    model, scores = ranker(), [0.0] * len(texts)
+    order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+    with _turns:
+        for k in range(0, len(order), 4):
+            for r in model.rerank(RerankRequest(query=query[:600], passages=[{"id": i, "text": texts[i][:1100]} for i in order[k:k + 4]])):
+                scores[r["id"]] = float(r["score"])
     return scores
 
 
@@ -72,7 +112,7 @@ def named_in(query, s):
     return s.kind == "table" and " " in title and f" {title} " in f" {plain(query)} "
 
 
-def rank_slices(query, slices, keep=200, deep=30):
+def rank_slices(query, slices, keep=200, deep=12):
     query = ASK.sub("", query).strip() or query
     texts = [f"{s.title}\n{s.content}" for s in slices]
     rows = row_match(query, slices)
@@ -214,7 +254,7 @@ def focus(query, doc, ranked, role=False):
     short, texts = narrow(query, doc.title), [h + t for *_, h, t in units]
     asks = [a for q, a in ASKS if q.search(query)]
     base = likely(query, doc, units)
-    top = sorted(range(len(units)), key=lambda i: -base[i])[:50]
+    top = sorted(range(len(units)), key=lambda i: -base[i])[:24]
     sem = rerank(short, [texts[i] for i in top])
     score = {i: r + base[i] for i, r in zip(top, sem)}
     order = sorted(top, key=lambda i: -score[i])
@@ -378,7 +418,8 @@ def role_terms(role):
     return text, wants
 
 
-RESULTS = 6  # the agent pays for every result it reads
+RESULTS = 3  # the agent pays for every result it reads
+PATIENCE = 11  # seconds for searching and reading; ranking comes on top
 
 
 def shingles(t):
@@ -386,8 +427,13 @@ def shingles(t):
     return {tuple(w[i:i + 5]) for i in range(len(w) - 4)}
 
 
+SHARED_HOSTS = re.compile(r"(?:^|\.)(?:github|gitlab|blogspot|wordpress|medium|substack|netlify|vercel|pages|workers|web|firebaseapp|herokuapp|readthedocs|notion|wixsite|weebly|tumblr)\.(?:io|com|app|dev|site)$")
+
+
 def owns(host, query):
-    """The site belongs to something the query names, such as sqlite.org for SQLite."""
+    """The address carries a name from the query, such as sqlite.org for SQLite. Anyone can register a name, so this is a hint and not proof."""
+    if SHARED_HOSTS.search(host) and host.count(".") > 1 and not host.startswith("www."):
+        return False
     name = re.sub(r"^www\.", "", host).split(".")
     label = re.sub(r"-?(?:project|lang|language|hq|foundation)$", "", name[-2]) if len(name) > 1 else ""
     return len(label) > 1 and re.search(rf"\b{re.escape(label)}\b", query, re.I) is not None
@@ -408,7 +454,7 @@ async def gather_web(fetcher, query, role, hint, days):
             url = f"https://{WIKI}/wiki/{quote(name.replace(' ', '_'))}"
             found.setdefault(url, {"url": url, "title": name, "date": None, "text": name, "base": 0.6})["person"] = name
     people = [r for r in found.values() if r.get("person")]
-    return people + [r for r in found.values() if not r.get("person")][:20]
+    return people + [r for r in found.values() if not r.get("person")][:15]
 
 
 def same_name(doc, query):
@@ -423,7 +469,7 @@ def same_name(doc, query):
 
 
 async def find(fetcher, query, role=None, freshness=None, source=None, account=None):
-    days = (freshness or {}).get("max_age_days")
+    started, days = time.monotonic(), (freshness or {}).get("max_age_days")
     hint, wants = role_terms(role)
     full = f"{query} {hint}".strip()
     site = bool(source and source.get("search_url"))
@@ -442,14 +488,15 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
             r["status"] = 599
             return
         r["status"], r["final"] = page.status, page.url
-        if (m := re.search(r'<link[^>]+rel="canonical"[^>]+href="(https?://[^"]+)"', page.text[:100000])) and urlsplit(m[1]).hostname == urlsplit(page.url).hostname:
+        tag = next((t for t in re.findall(r"<link\b[^<>]{1,2000}>", page.text[:100000]) if 'rel="canonical"' in t), "")
+        if (m := re.search(r'\bhref="(https?://[^"]+)"', tag)) and urlsplit(m[1]).hostname == urlsplit(page.url).hostname:
             r["final"] = m[1]
         if page.status != 200 or "html" not in page.ctype or len(page.body) > 3_000_000:
             return
         if is_login_wall(page):
             r["wall"] = True
             return
-        doc = await asyncio.to_thread(extract.parse_html, page.text, page.url, page.css, page.css_partial)
+        doc = await read(page)
         if r.get("person") and not r.get("moved") and (m := same_name(doc, query)):
             r.update(url=m[1], moved=True)
             return await enrich(r)
@@ -457,7 +504,12 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         r["title"] = doc.title or r["title"]
         r["body"] = doc.text[:60000]
         r["best"] = await asyncio.to_thread(best_windows, full, doc)
-    await asyncio.gather(*map(enrich, found))
+    jobs = {asyncio.ensure_future(enrich(r)): r for r in found}
+    if jobs:
+        _, late = await asyncio.wait(jobs, timeout=max(3, PATIENCE - (time.monotonic() - started)))
+        for job in late:
+            job.cancel()
+            jobs[job]["slow"] = True
     found = [r for r in found if r.get("status", 200) not in (404, 410)]
     if days:
         floor = date.fromordinal(date.today().toordinal() - days).isoformat()
@@ -487,8 +539,8 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
             s, trust = s + 0.15, trust + 0.3
             why.append("official source")
         if owns(host, query):
-            s, trust = s + 0.4, trust + 0.35
-            why.append("the subject's own site")
+            s, trust = s + 0.4, trust + 0.15
+            why.append("address matches a name in the query")
         elif host == WIKI:
             s, trust = s + 0.2, trust + 0.25
             why.append("reference work")
@@ -527,4 +579,4 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         r["score"], r["trust"] = s, round(max(0.05, min(0.99, r.get("trust") if r.get("primary") else trust)), 2)
         r["why"] = (r.get("why") or "; ".join(["Covers the query"] + why) + ".")[:300]
     found.sort(key=lambda r: -r["score"])
-    return [{k: r[k] for k in ("url", "title", "date", "trust", "why")} | {"title": extract.scrub(r["title"])[0][:120] or r["url"]} for r in found[:RESULTS]]
+    return [{k: r[k] for k in ("url", "title", "date", "trust", "why")} | {"title": extract.scrub(r["title"])[0][:90] or r["url"]} for r in found[:RESULTS]]

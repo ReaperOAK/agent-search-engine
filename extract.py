@@ -62,10 +62,15 @@ def squash(t):
     return re.sub(r"[ \t\r\n\xa0]+", " ", ZERO_WIDTH.sub("", t)).strip()
 
 
+# Every part is bounded, because a page chooses this text and could make an open-ended pattern crawl.
+LINK = re.compile(r"\[((?:[^\[\]\n]|\[[^\[\]\n]{0,80}\]){0,500})\]\((?:[^()\s]|\([^()\s]{0,200}\)){0,2000}\)")
+
+
 def is_order(text, strict=False):
     """strict: we could not tell what is visible, so softer orders count too."""
     text = unicodedata.normalize("NFKC", text)
-    return bool(ORDER.search(text) or strict and HIDDEN_ORDER.search(text))
+    # the agent may get this text without its link addresses, which can hold the halves of an order apart
+    return any(ORDER.search(t) or strict and HIDDEN_ORDER.search(t) for t in {text, LINK.sub(r"\1", text)})
 
 
 def scrub(text, strict=False):
@@ -499,6 +504,7 @@ def parse_html(html, url, css="", css_partial=False):
 
 
 PARTS = ("Navigation", "Footnotes")
+OPINION = re.compile(r"(?:(?:lead|majority|plurality|unanimous|per|curiam|combined|concurrence|concurring|dissent|dissenting|in|part|and|rehearing|remittitur|seriatim|addendum)(?:-|$)){1,8}")
 
 
 def part_name(n):
@@ -511,7 +517,7 @@ def part_name(n):
         return "Footnotes" if "footnote" in marks or "endnote" in marks else None
     if "head-matter" in marks or "frontmatter" in marks:
         return "Head matter"
-    if "opinion" in marks and re.fullmatch(r"[a-z-]{4,60}", a.get("data-type") or ""):
+    if "opinion" in marks and OPINION.fullmatch(a.get("data-type") or ""):
         return a["data-type"].replace("-", " ").capitalize() + " opinion"
     return None
 
@@ -585,7 +591,6 @@ def build(blocks, title):
 
 
 # ---------- parts of a slice ----------
-LINK = re.compile(r"\[([^\]\n]*)\]\([^)\s]*\)")
 ENDS = re.compile(r"(?<=[.!?;])(?<!\b[A-Z]\.)(?<!\b[A-Za-z][a-z]\.)(?<!\bv\.)(?<!\bInc\.)(?<!\bCir\.)[\"\u201d)]*\s+(?=[A-Z0-9\"\u201c\[(])|\n")
 
 
@@ -626,7 +631,9 @@ def part(s, picks, links=False):
         if i < len(all_):
             out.append((" " if last == i - 1 else "\n[...]\n" if last is not None else "") + LINK.sub(r"\1", all_[i]))
             last = i
-    return "".join(out)
+    text = "".join(out)
+    # a quoted attack keeps its quote marks, and leaving sentences out must not make a new order
+    return LINK.sub(r"\1", s.content) if is_order(text) else text
 
 
 def is_short(doc):

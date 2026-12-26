@@ -1,5 +1,5 @@
 """Fetching: plain HTTP first, a real browser only when the page needs one."""
-import asyncio, hashlib, ipaddress, os, re, socket
+import asyncio, functools, hashlib, ipaddress, os, re, socket
 from dataclasses import dataclass, field
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from urllib.parse import urljoin, urlsplit
@@ -29,6 +29,7 @@ class Page:
     rendered: bool = False
     css: str = ""
     css_partial: bool = False  # a stylesheet is missing, so we cannot be sure what is visible
+    doc: object = field(default=None, repr=False)  # a future with the parsed page: /find reads it, /inspect uses it again
 
     @property
     def is_pdf(self):
@@ -38,7 +39,12 @@ class Page:
     def is_html(self):
         return "html" in self.ctype or not self.is_pdf and self.body.lstrip()[:1] == b"<"
 
-    @property
+    @functools.cached_property
+    def view(self):
+        """The text a visitor sees, and whether the page asks for a password."""
+        return visible_text(self.text), HTML(self.text).css_first("input[type=password]") is not None
+
+    @functools.cached_property
     def text(self):
         m = re.search(r"charset=([\w-]+)", self.ctype)
         try:
@@ -96,8 +102,7 @@ def is_login_wall(page):
         return True
     if page.is_pdf or "html" not in page.ctype:
         return False
-    text = visible_text(page.text)
-    has_password = HTML(page.text).css_first("input[type=password]") is not None
+    text, has_password = page.view
     return len(text) < 1500 and (has_password or bool(LOGIN_TEXT.search(text)))
 
 
@@ -122,7 +127,7 @@ class Fetcher:
         self.client = httpx.AsyncClient(http2=True, cookies=no_cookies, trust_env=False, timeout=15, headers={"User-Agent": UA, "Accept-Language": "en"},
                                         limits=httpx.Limits(max_connections=40))
         self.client._transport._pool._network_backend = PublicOnly()
-        self.cache, self.locks, self.sessions = {}, {}, {}
+        self.cache, self.locks, self.sessions, self.sheets = {}, {}, {}, {}
         self.pw = self.browser = None
         self.browser_lock = asyncio.Lock()
 
@@ -176,7 +181,7 @@ class Fetcher:
                 page = plain if plain and not self.needs_browser(plain) else await self._get(url, account, render)
                 if page.status >= 500:
                     return page
-                if len(self.cache) > 400:
+                if len(self.cache) > 150:
                     self.cache.pop(next(iter(self.cache)))
                 self.cache[key] = page
             return self.cache[key]
@@ -223,7 +228,7 @@ class Fetcher:
         html = page.text
         if "<script" not in html.lower() or is_login_wall(page):
             return False
-        text = visible_text(html)
+        text = page.view[0]
         shell = re.search(r'<(div|main|section)[^>]+id=["\']?(root|app|__next|__nuxt)["\']?[^>]*>\s*</', html, re.I)
         asks = re.search(r"<noscript>.{0,400}(enable|requires?|turn on|need) (javascript|js)", html, re.I | re.S)
         loading = re.search(r"\bloading\b", text, re.I) and len(text) < 1500
@@ -278,6 +283,16 @@ class Fetcher:
         account = account if account_applies(page.url, account) else None  # another site's page must not send the login anywhere
 
         async def one(u):
+            """Pages of one site share their stylesheets. One fetched with a login is never shared."""
+            if account_applies(u, account):
+                return await load(u)
+            if u not in self.sheets or self.sheets[u].done() and self.sheets[u].result()[1]:  # a failed one gets another try
+                if len(self.sheets) > 300:
+                    self.sheets.clear()
+                self.sheets[u] = asyncio.ensure_future(load(u))
+            return await asyncio.shield(self.sheets[u])
+
+        async def load(u):
             try:
                 r = await asyncio.wait_for(self.request("GET", u, account), 4)
                 return (r.text[:2_000_000], len(r.text) > 2_000_000) if r.status == 200 else ("", r.status not in (404, 410))

@@ -1,6 +1,7 @@
 """agent-search/1 engine: POST /find, /inspect and /open on 127.0.0.1."""
 import argparse, asyncio, json, os, re, time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -13,19 +14,22 @@ if os.path.exists(os.path.join(HERE, ".env")):
             os.environ.setdefault(k, v)
 
 import extract
-from fetch import Blocked, Fetcher, account_applies, account_key, is_login_wall, visible_text
-from find import OLD, find, focus, rank_slices, role_terms
+from fetch import Blocked, Fetcher, account_applies, account_key, is_login_wall
+from find import OLD, find, focus, rank_slices, read, role_terms, warm_up
 
 LOG = os.path.join(HERE, "logs", "requests.jsonl")
 docs = {}
 asked_as = {}  # URL to the role it was found for: /inspect does not say who is asking
-OUTLINE = 6  # the agent pays for every line it reads; the best slices come first
+OUTLINE = 2  # besides the best passages; the agent pays for every line it reads
+SMALL = 2000  # tokens; a page this small is listed whole
 
 
 @asynccontextmanager
 async def life(app):
     app.state.fetcher = Fetcher()
+    warming = asyncio.create_task(warm_up())
     yield
+    warming.cancel()
     await app.state.fetcher.close()
 
 app = FastAPI(lifespan=life)
@@ -70,10 +74,11 @@ async def load(url, account):
     elif page.status >= 400:
         raise Fail("blocked" if page.status in (403, 429) else "internal", f"The site answered {page.status}.")
     elif page.is_pdf:
-        doc = await asyncio.to_thread(extract.parse_pdf, page.body, page.url)
+        doc = await read(page)
     elif page.is_html:
-        doc = await asyncio.to_thread(extract.parse_html, page.text, page.url, page.css, page.css_partial)
-        plain = visible_text(page.text)
+        doc = await read(page)
+        doc = replace(doc, warnings=[*doc.warnings])  # the page is shared, the warnings below are not
+        plain = page.view[0]
         if len(plain) < 1200 and NOT_FOUND.search(doc.title + " " + plain[:300]):
             doc = extract.Doc(title="Not found", warnings=[{"code": "not_found", "detail": "The site answered 200, but the page says the content does not exist."}])
         elif m := OLD.search(plain[:2500]):
@@ -110,7 +115,7 @@ async def do_inspect(body):
     role = asked_as.get((body["url"].strip(), query))
     if role:
         query = f"{query} {role_terms(role)[0]}"
-    ranked = await asyncio.to_thread(rank_slices, query, doc.slices, OUTLINE)
+    ranked = await asyncio.to_thread(rank_slices, query, doc.slices, 20 if sum(extract.tokens(s.content) for s in doc.slices) < SMALL else OUTLINE)
     outline = [{"slice_id": s.id, "kind": s.kind, "title": s.title[:90], "tokens": extract.tokens(s.content)} for s in ranked]
     best = await asyncio.to_thread(focus, query, doc, ranked, bool(role))
     if best:
