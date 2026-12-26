@@ -114,17 +114,59 @@ def named_in(query, s):
     return s.kind == "table" and " " in title and f" {title} " in f" {plain(query)} "
 
 
+COURT_RULING = re.compile(
+    r"\b(?:we (?:hold|conclude|affirm|reverse)|this court (?:holds?|concludes?|affirms?|reverses?)|"
+    r"the court (?:holds?|concludes?|affirms?|reverses?)|the court therefore (?:holds?|concludes?)|"
+    r"we therefore (?:hold|conclude))\b",
+    re.I,
+)
+ATTRIBUTED_RULING = re.compile(
+    r"\b(?:the|a|an) (?:district|trial|state|appellate|bankruptcy) court\b.{0,100}"
+    r"\b(?:held|concluded|affirmed|reversed|found|ruled|reasoned|explained|stated|noted|observed|pointed out)\b"
+    r"|\bthe court\b.{0,100}\b(?:held|concluded|affirmed|reversed|found|ruled|reasoned|explained|stated|noted|observed|pointed out|set out|considered)\b"
+    r"|\b(?:argues?|contends?|asserts?|maintains?) that\b",
+    re.I | re.S,
+)
+QUOTED_CLAIM = re.compile(r'"([^"\n]{20,1000})"|“([^”\n]{20,1000})”', re.S)
+
+
+def opinion_signal(s):
+    text = s.title + "\n" + s.content
+    return 0.55 * bool(COURT_RULING.search(text)) - 0.38 * bool(ATTRIBUTED_RULING.search(text))
+
+
 def rank_slices(query, slices, keep=200, deep=12):
     query = ASK.sub("", query).strip() or query
     texts = [f"{s.title}\n{s.content}" for s in slices]
-    rows = row_match(query, slices)
-    lex = [a + 12 * b for a, b in zip(bm25(query, texts), rows)]
-    order = sorted(range(len(slices)), key=lambda i: -lex[i])
-    top = order[:deep]
-    sem = rerank(query, [gist(slices[i]) for i in top])
-    peak = max(lex, default=0) or 1
-    score = {i: s + 0.5 * lex[i] / peak + rows[i] + 0.5 * named_in(query, slices[i]) for i, s in zip(top, sem)}
-    return [slices[i] for i in sorted(top, key=lambda i: -score[i]) + order[deep:]][:keep]
+    match = QUOTED_CLAIM.search(query)
+    claim = (match[1] or match[2]).strip() if match else None
+    queries = [claim, query] if claim else [query]
+    lex_by_query = []
+    rows_by_query = []
+    for q in queries:
+        rows_by_query.append(row_match(q, slices))
+        lex_by_query.append([a + 12 * b for a, b in zip(bm25(q, texts), rows_by_query[-1])])
+    peaks = [max(lex, default=0) or 1 for lex in lex_by_query]
+    lex_norm = [[value / peak for value in lex] for lex, peak in zip(lex_by_query, peaks)]
+    combined_lex = [sum(values) / len(values) for values in zip(*lex_norm)]
+    order = sorted(range(len(slices)), key=lambda i: -combined_lex[i])
+    if claim:
+        candidates = set()
+        for lex in lex_by_query:
+            candidates.update(sorted(range(len(slices)), key=lambda i: -lex[i])[:deep])
+        top = sorted(candidates, key=lambda i: (-combined_lex[i], i))
+    else:
+        top = order[:deep]
+    passages = [gist(slices[i]) for i in top]
+    sem_by_query = [rerank(q, passages) for q in queries]
+    score = {}
+    for n, i in enumerate(top):
+        score[i] = (sum(sem[n] for sem in sem_by_query) / len(sem_by_query)
+                    + 0.5 * combined_lex[i]
+                    + sum(rows[i] for rows in rows_by_query) / len(rows_by_query)
+                    + 0.5 * named_in(query, slices[i])
+                    + (opinion_signal(slices[i]) if claim else 0))
+    return [slices[i] for i in sorted(top, key=lambda i: -score[i]) + [i for i in order if i not in score]][:keep]
 
 
 # ---------- the best few lines of a page ----------
@@ -176,8 +218,8 @@ def rows_for(query, s, page=""):
     scored, group = [], None
     for i in range(head, len(lines)):
         cells = [c.strip() for c in lines[i].split("|")[1:-1]]
-        label = extract.label_of(lines[i])
-        words = set(content_words(re.sub(r"\([^)]*\)", " ", label)))
+        label = extract.label_of(lines[i])[:300]
+        words = set(content_words(re.sub(r"\([^()]{0,200}\)", " ", label)))
         if not any(re.search(r"\d", c) for c in cells if c != label):
             group = i if label else group
             continue
@@ -583,7 +625,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if OFFICIAL.search(host):
             s, trust = s + 0.15, trust + 0.3
             why.append("official source")
-        if any(host == d or host.endswith("." + d) for d in sources.homes(query)):
+        if sources.at_home(r["url"], query):
             s, trust = s + 0.5, trust + 0.4
             why.append("published by the source itself")
         elif owns(host, query):

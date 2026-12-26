@@ -283,6 +283,52 @@ def test_release_queries_pick_the_series_for_the_date():
     assert sources.EARLIER.search("previous to newest Go release") and not sources.EARLIER.search("newest Go release")
 
 
+def test_balance_sheet_image_title_is_normalized():
+    html = ("<h2>intc-20221231_g2.jpg Financial Statements</h2>"
+            "<table><tr><th></th><th>2022</th></tr>"
+            "<tr><td>Total current assets</td><td>96</td></tr>"
+            "<tr><td>Total assets</td><td>188</td></tr></table>")
+    _, _, doc = parse(html)
+    table = next(s for s in doc.slices if s.kind == "table")
+    assert table.title == "Consolidated Balance Sheets"
+
+
+def test_quoted_claims_combine_claim_and_question_for_opinion_slices(monkeypatch):
+    claim = "A brief cites an opinion for this claim: \"A permit must be obtained before construction begins.\" Answer supported or contradicted."
+    attributed = extract.Slice("attributed", "text", "Background",
+                               "The appellant argues that a permit must be obtained before construction begins.")
+    ruling = extract.Slice("ruling", "text", "Opinion",
+                           "We hold that a permit must be obtained before construction begins.")
+    queries = []
+
+    def rerank(query, texts):
+        queries.append(query)
+        if "Answer supported" in query:
+            return [0.2 if "appellant argues" in text else 0.9 for text in texts]
+        return [0.9 if "appellant argues" in text else 0.2 for text in texts]
+
+    monkeypatch.setattr(finder, "rerank", rerank)
+    ranked = finder.rank_slices(claim, [attributed, ruling])
+
+    assert len(queries) == 2
+    assert "A permit must be obtained before construction begins." in queries
+    assert queries[1] == finder.ASK.sub("", claim).strip()
+    assert ranked[0].id == "ruling"
+
+
+def test_court_holding_beats_prior_court_summary_without_we_hold(monkeypatch):
+    query = 'A brief cites an opinion for this claim: "Illegally obtained evidence cannot be used in state trials."'
+    summary = extract.Slice("summary", "text", "Prior decision",
+                            "The Court pointed out that one prior case required state courts to exclude unlawfully obtained evidence.")
+    holding = extract.Slice("holding", "text", "The court's conclusion",
+                            "The Court concludes that evidence obtained by an unconstitutional search is inadmissible in state criminal proceedings.")
+
+    monkeypatch.setattr(finder, "rerank", lambda q, texts: [
+        0.9 if "Court pointed out" in text else 0.2 for text in texts
+    ])
+    assert finder.rank_slices(query, [summary, holding])[0].id == "holding"
+
+
 def test_piece_too_large():
     _, _, doc = parse("<h1>API</h1>" + "".join(f"<p>Endpoint {i} accepts a list of values and returns a status for each one.</p>" for i in range(900)))
     assert max(extract.tokens(s.content) for s in doc.slices) < 600
@@ -457,6 +503,17 @@ def test_standards_by_number_and_registry_by_name():
 
 def test_official_homes_are_matched_by_name_and_not_by_a_plain_word():
     assert sources.homes("Kubernetes pod limits") == ["kubernetes.io"] and sources.homes("how to react to a recall") == []
+    assert sources.at_home("https://kubernetes.io/docs/pods", "Kubernetes pod limits")
+    for url in ("https://discuss.kubernetes.io/t/1", "https://kubernetes.io/community/x", "https://kubernetes.io.example.com/", "https://notkubernetes.io/"):
+        assert not sources.at_home(url, "Kubernetes pod limits")
+
+
+@pytest.mark.parametrize("cell", ["(" * 60000, "(a" * 30000])
+def test_a_hostile_table_label_is_not_slow(cell):
+    s = extract.Slice("t1", "table", "Pumps", f"Pumps\n\n| Pump | Bar |\n| --- | --- |\n| {cell} abc | 5 |\n| Seal | 6 |")
+    start = time.time()
+    finder.rows_for("pump seal abc", s)
+    assert time.time() - start < 2
 
 
 def test_titles_named_in_a_query():

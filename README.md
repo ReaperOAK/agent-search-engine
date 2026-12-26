@@ -49,3 +49,11 @@ Do not run `MODE=practice` or `MODE=final` yourself. See [docs/RUNS.md](docs/RUN
 | `tests/` | Local eval, named after the grader's failure reasons |
 
 What we are building: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plan: [docs/PRD.md](docs/PRD.md). Work split: [docs/TEAM.md](docs/TEAM.md).
+
+## Search coverage
+
+- Direct sources: SEC filings, US court opinions, ACL proceedings, software release notes, RFCs, Python proposals and IANA registries.
+- Official sites of well-known products and institutions rank above pages about them.
+- For a quoted claim about an opinion, slices are ranked with the claim and with the full question. The court's own holding gets a plus; a party's argument gets a minus.
+- Tables keep their headers and units. A balance sheet titled after an image file gets its proper name.
+- Known limit: results depend on the direct sources and the public web being reachable.

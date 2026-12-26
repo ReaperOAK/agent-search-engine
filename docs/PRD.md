@@ -14,7 +14,7 @@ Win the track. That needs two things:
 1. A top score on the live benchmark.
 2. A strong hand-in: public repo, video of 3 minutes or less, and a write-up that says how we used Produck.
 
-**Target: 36 of 40 in practice before we use the final run, with a median under 1,000 tokens. One more solved task is worth more than a lower median.**
+**Target: 50 of 55 in practice before we use the final run, with a median under 1,000 tokens. One more solved task is worth more than a lower median.**
 
 ## Where the others are
 
@@ -27,6 +27,7 @@ Win the track. That needs two things:
 | 32-bit | 30 of 40 | 754 |
 | CruxSearch | 28 of 40 | 687 |
 | Tiffin (us, run 2) | 21 of 40 | 2,078 |
+| **Tiffin (us, run 3, 17:23 IST)** | **33 of 40** | **1,221** |
 
 What this tells us:
 
@@ -55,9 +56,9 @@ The grader calls our endpoints and checks the text we return. The result page gi
 
 ## Blockers and tasks
 
-There are 40 practice tasks. The guide shows the prompts for some of them. The final may use other companies, cases, products and people, so we fix the general case.
+There are 55 practice tasks. The organizers added 15 on 26 December, after our run 3. The guide shows the prompts for some of them. The final may use other companies, cases, products and people, so we fix the general case.
 
-| # | Blocker | Practice tasks | State after run 2 | Owner |
+| # | Blocker | Practice tasks | State after run 2, before the 15 new tasks | Owner |
 | --- | --- | --- | --- | --- |
 | 1 | The whole page comes back | 12: company filings, census, medal and football tables | All filings that got a reply passed. Tables on small pages failed on size | A |
 | 2 | The link doesn't back the claim | 6: court opinions | All 4 that got a reply passed | C |

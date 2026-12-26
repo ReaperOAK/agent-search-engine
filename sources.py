@@ -1,6 +1,7 @@
 """Primary-source lookups that need no key: SEC filings, US case law, the ACL Anthology and software release notes."""
 import asyncio, json, re
 from datetime import date, timedelta
+from urllib.parse import urlsplit
 
 SEC = "https://www.sec.gov"
 
@@ -214,3 +215,12 @@ HOMES = [(re.compile(rf"\b(?:{names})\b"), domain) for names, domain in [
 
 def homes(query):
     return [domain for names, domain in HOMES if names.search(query)][:2]
+
+
+# Places on an official domain where anyone can publish
+OPEN_TO_ALL = re.compile(r"^https?://(?:[^/]*\.)?(?:community|communities|forums?|discuss|discussions?|answers|groups|lists|wiki|users?|people|pkg|repost|gist|play|playground)\.|/(?:answers|forums?|community|discussions?|questions|wiki|users?|~[^/]+)(?:/|$)", re.I)
+
+
+def at_home(url, query):
+    host = (urlsplit(url).hostname or "").lower()
+    return any(host == d or host.endswith("." + d) for d in homes(query)) and not OPEN_TO_ALL.search(url)
