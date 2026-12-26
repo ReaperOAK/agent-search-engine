@@ -391,6 +391,7 @@ def chart_json(text):
 
     try:
         walk(json.loads(text), "data")
+        text = json.dumps(json.loads(text), ensure_ascii=False)  # with escaped letters readable, for the check on what we return
     except (ValueError, RecursionError):
         return text.strip()
     names = next((x for _, x in lists if all(isinstance(v, str) for v in x)), None)
@@ -556,8 +557,12 @@ def parse_html(html, url, css="", css_partial=False):
         walk(tree.body, buf)
         flush(buf)
     for n in tree.css('script[type="application/json"]'):  # chart data shipped beside a canvas
-        if tree.css_first("canvas") and len(n.text()) < 20000 and not is_order(n.text(), strict):
-            blocks.append(("chart", squash(n.attributes.get("id") or "Chart data"), chart_json(n.text())))
+        if tree.css_first("canvas") and len(n.text()) < 20000:
+            data = chart_json(n.text())
+            if is_order(data, strict):  # quote marks in data are not reported speech, so nothing is spared
+                nonlocal_cut(1)
+            else:
+                blocks.append(("chart", scrub(squash(n.attributes.get("id") or ""), strict)[0] or "Chart data", data))
     # not part of the text we return, but the reader should know the page tried
     cut += sum(scrub(squash(n.attributes.get(k) or ""))[1] > 0 for k in ("alt", "title", "aria-label") for n in tree.css(f"body [{k}]"))
     cut += sum(is_order(squash(m[1])) for m in re.finditer(r"<!--(.{8,2000}?)-->", html, re.S))

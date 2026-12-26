@@ -14,6 +14,7 @@ import extract, sources
 from fetch import is_login_wall
 
 _ranker, _lock, _turns = None, threading.Lock(), threading.Semaphore(4)
+_ahead = set()  # downloads of known sources under way
 _pool, WORKERS = None, max(2, min(6, (os.cpu_count() or 4) // 2))
 
 
@@ -25,7 +26,9 @@ def full_speed():
     kernel = ctypes.windll.kernel32
     kernel.GetCurrentProcess.restype = ctypes.c_void_p
     state = (ctypes.c_ulong * 3)(1, 1, 0)  # version 1, decide the execution speed ourselves, no slowing
-    kernel.SetProcessInformation(ctypes.c_void_p(kernel.GetCurrentProcess()), 4, ctypes.byref(state), ctypes.sizeof(state))
+    me = ctypes.c_void_p(kernel.GetCurrentProcess())
+    kernel.SetProcessInformation(me, 4, ctypes.byref(state), ctypes.sizeof(state))
+    kernel.SetPriorityClass(me, 0x8000)  # above normal: a reply has a deadline, other work on this computer does not
 
 
 async def work(job, *args):
@@ -184,6 +187,7 @@ def rank_slices(query, slices, keep=200, deep=12):
 # ---------- the best few lines of a page ----------
 # what a question asks for, and how a sentence that answers it reads; a second line for the same question counts only when the first finds nothing
 NUMBER = r"(?<![\d.,])\d[\d.,]{0,20}"  # starts only where a number starts, and ends soon: pages can hold very long runs of digits
+TIME_LIMIT = r"\btechnical limits\b|\btime-?outs?\b"  # chooses lines on a page, but does not rank pages: every quota page has one
 ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bbirth|\bborn\b", r"\bborn\b[^.]{0,60}\b1\d{3}\b|\([^()]{0,160}\b1\d{3} ?[-\u2013] ?[^()]{0,24}\b[12]\d{3}\)|\bbirth\b[^.]{0,40}\b1\d{3}\b"),
     (r"\bnamesake|\bnamed? (?:for|after|is|to)\b|\borigin of name", r"\bnamed\b[^.]{0,30}\b(?:for|after|in honou?r)\b|\bhono(?:u)?rs?\b"),
@@ -203,7 +207,7 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\bfraction\b|\bpercent", rf"{NUMBER} ?(?:%|percent)"),
     (r"\bmemory\b", rf"\bmemory\b[^.\n]{{0,80}}{NUMBER} ?[KMGT]i?B\b|{NUMBER} ?[KMGT]i?B\b[^.\n]{{0,40}}\bmemory\b|\bmemory\b[^.\n]{{0,60}}\|\n[^\n]{{0,60}}\n[^\n]{{0,60}}{NUMBER} ?[KMGT]i?B\b"),
     (r"\bcpu\b", r"\bcpu\b[^.\n]{0,80}\b\d+ ?(?:ms|milliseconds|seconds|min(?:utes)?)\b"),
-    (r"\btechnical limits\b|\btime-?outs?\b", r"\b(?:time-?out|execution time|run ?time|duration)\b[^.\n]{0,80}\b\d+(?: ?(?:s|m|h|sec|min)|[ -](?:seconds?|minutes?|hours?|days?))\b"),
+    (TIME_LIMIT, r"\b(?:time-?out|execution time|run ?time|duration)\b[^.\n]{0,80}\b\d+(?: ?(?:s|m|h|sec|min)|[ -](?:seconds?|minutes?|hours?|days?))\b"),
     (r"\bmanaged keys?\b", r"\b(?:can|may|prefer|optional\w{0,2}|instead)\b[^.]{0,80}\bcustomer[- ]managed\b|\bcustomer[- ]managed\b[^.]{0,80}\b(?:instead|optional\w{0,2}|if you)\b"),
     (r"\bencrypt", r"\bencrypt\w*\b[^.]{0,160}\bkeys?\b"),
     (r"\bexcept(?:ion)?s?\b|\bforbid|\bprohibit|\bmust not\b", r"\bmust not\b|\b(?:is|are) not (?:allowed|permitted)\b|\bunless\b"),
@@ -240,7 +244,7 @@ def narrow(query, title):
 
 
 DAY = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2},? \d{4}\b")  # a date in the question names a column, not a row
-POINTER = re.compile(r"^\W*(?:[a-z]+ )*(?:balance sheets?|statements? of|notes to|report of)\b.*\|\s*(?:F-)?\d{1,3}\s*\|\s*$", re.I)  # "Consolidated Balance Sheets | 66" says where, not what
+POINTER = re.compile(r"^\W{0,20}(?:[a-z]{1,20} ){0,6}(?:balance sheets?|statements? of|notes to|report of)\b.{0,200}\| ?(?:F-)?\d{1,3} ?\|$", re.I)  # "Consolidated Balance Sheets | 66" says where, not what
 
 
 def rows_for(query, s, page=""):
@@ -254,7 +258,7 @@ def rows_for(query, s, page=""):
         cells = [c.strip() for c in lines[i].split("|")[1:-1]]
         label = extract.label_of(lines[i])[:300]
         words = set(content_words(re.sub(r"\[[^\[\]]{0,200}\]", " ", re.sub(r"\([^()]{0,200}\)", " ", label))))
-        if POINTER.match(lines[i]):
+        if len(lines[i]) < 400 and POINTER.match(lines[i]):
             continue
         if not any(re.search(r"\d", c) for c in cells if c != label):
             group = i if label else group
@@ -378,6 +382,15 @@ def focus(query, doc, ranked, role=False):
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
 
 
+TRACKING = re.compile(r"(?:utm_\w+|gclid|fbclid|msclkid|hl|pli|trk|reqsrc|\w+_web_repair)=[^&]*|source=post_page[^&]*", re.I)
+
+
+def untracked(url):
+    """The address without the parts that say who shared it or which language the menus had."""
+    parts = urlsplit(url)
+    return urlunsplit(parts._replace(query="&".join(x for x in parts.query.split("&") if not TRACKING.fullmatch(x)))) if parts.query else url
+
+
 async def tavily(client, query, days=None, n=8, domains=(), depth="advanced"):
     """Search results, and in `hint` the names a search summary mentions. Results are kept on disk for half a day: searches are metered."""
     body = {"query": re.sub(r"\s+", " ", query)[:390], "max_results": n, "search_depth": depth, "include_published_date": True, "include_answer": "basic"}
@@ -398,7 +411,7 @@ async def tavily(client, query, days=None, n=8, domains=(), depth="advanced"):
         os.makedirs(CACHE, exist_ok=True)
         with open(kept, "w", encoding="utf8") as f:
             json.dump(data, f)
-    out = [{"url": r["url"], "title": r.get("title") or r["url"], "date": extract.iso(r.get("published_date") or "") if r.get("published_date") else None,
+    out = [{"url": untracked(r["url"]), "title": r.get("title") or r["url"], "date": extract.iso(r.get("published_date") or "") if r.get("published_date") else None,
             "text": r.get("content") or "", "base": r.get("score") or 0} for r in data.get("results", []) if "@" not in urlsplit(r["url"]).netloc]
     if out:
         out[0]["hint"] = data.get("answer") or ""
@@ -668,10 +681,15 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     site, versions = bool(source and source.get("search_url")), set(re.findall(r"\b\d+(?:\.\d+)*\b", query))
     found = await site_search(fetcher, source["search_url"], query, account, role) if site else await gather_web(fetcher, query, role, hint, days)
 
+    async def ahead(url):
+        await read(await fetcher.get(url))
+
     async def enrich(r):
         """Read the page: titles and snippets are what spam is good at."""
-        if r.get("primary"):
-            return
+        if r.get("primary"):  # a known source: download and parse it while the agent still reads the results
+            job = asyncio.ensure_future(asyncio.wait_for(ahead(r["url"]), 55))
+            _ahead.add(job)  # the event loop keeps only a weak reference
+            return job.add_done_callback(lambda j: (_ahead.discard(j), j.cancelled() or j.exception()))
         try:
             job = asyncio.ensure_future(asyncio.wait_for(fetcher.get(r["url"], account, render=site), LAST_CALL))
             job.add_done_callback(lambda j: j.cancelled() or j.exception())
@@ -727,7 +745,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     rel = await asyncio.to_thread(rerank, query if site else full, passages)
     fit = await asyncio.to_thread(rerank, f"{' '.join(keywords(query)[0])} for a {role}", passages) if site and role else None
     grams = [shingles(r.get("body", "")) for r in found]
-    asks = [a for q, a in ASKS if q.search(full)]
+    asks = [a for q, a in ASKS if q.search(full) and q.pattern != TIME_LIMIT]
     newest = max((r["date"] for r in found if r["date"]), default=None)
     for i, r in enumerate(found):
         body, host = r.get("body", ""), urlsplit(r["url"]).hostname or ""
