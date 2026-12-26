@@ -6,7 +6,7 @@ We are three people.
 | --- | --- | --- | --- | --- |
 | A: Lead | @ReaperOAK | Page search and ranking, roles, logins, speed | Benchmark runs, final run, repo made public | [A-lead.md](todo/A-lead.md) |
 | B: Extraction | _unassigned_ | Slices, tables, PDFs, charts, injection safety | Demo video | [B-extraction.md](todo/B-extraction.md) |
-| C: Sources | _unassigned_ | Slice order, direct sources, freshness, multi-step questions | Produck, write-up, diagram | [C-sources-handin.md](todo/C-sources-handin.md) |
+| C: Sources | @Sonia-Rawat | Slice order, direct sources, freshness, multi-step questions | Produck, write-up, diagram | [C-sources-handin.md](todo/C-sources-handin.md) |
 
 ## Your first 15 minutes
 
