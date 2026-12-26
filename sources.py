@@ -58,7 +58,7 @@ async def sec(fetcher, query):
         exact = [h for h in hits if h[0] == want] or near or [h for h in hits if h[0].startswith(want[:4])]
         # a fiscal year may end early in the next calendar year
         hits = exact or [h for h in hits if h[0][:4] == str(int(want[:4]) + 1)]
-    out = []
+    sure, out = bool(ends and hits and abs((date.fromisoformat(hits[0][0]) - date.fromisoformat(want)).days) < 7), []  # the report for the very date asked for
     for report, filed, acc, main in sorted(hits, reverse=True)[:2]:
         folder = f"{SEC}/Archives/edgar/data/{cik}/{acc.replace('-', '')}"
         if form == "10-K":  # some companies file the statements as an annual report beside a short form
@@ -66,7 +66,7 @@ async def sec(fetcher, query):
             largest = max(files, key=files.get, default=main)
             main = largest if files.get(largest, 0) > 2 * files.get(main, 0) else main
         out.append({"url": f"{folder}/{main}", "title": f"{subs['name']} Form {form} for the period ended {report}",
-                    "date": filed, "trust": 0.99, "why": f"Original {form} filed with the SEC on {filed}.", "text": query, "primary": 2})
+                    "date": filed, "trust": 0.99, "why": f"Original {form} filed with the SEC on {filed}.", "text": query, "primary": 2, "alone": sure})
     return out
 
 
@@ -206,13 +206,14 @@ async def releases(fetcher, query):
 
 
 def stem(w):
-    return re.sub(r"(?:ies|es|s|y)$", "", w)
+    return re.sub(r"(?:ies|es|s|y|e)$", "", w)
 
 
 async def standards(fetcher, query):
     """Standards by number, and IANA registries by name."""
     out = [(f"https://www.rfc-editor.org/rfc/rfc{int(n)}.html", f"RFC {int(n)}", "The standard itself, from the RFC Editor.") for n in re.findall(r"\bRFC[ -]?(\d{1,5})\b", query)]
     out += [(f"https://peps.python.org/pep-{int(n):04d}/", f"PEP {int(n)}", "The proposal itself, from python.org.") for n in re.findall(r"\bPEP[ -]?(\d{1,4})\b", query)]
+    guess = not out
     if not out and re.search(r"\bPython\b", query) and re.search(r"\bproposal|\bPEPs?\b|\baccepted\b", query):
         index = await load(fetcher, "https://peps.python.org/api/peps.json") or {}
         titles = {n: {stem(w) for w in words(p["title"])} for n, p in index.items() if n != "0" and p.get("status") in ("Accepted", "Final", "Active", "Provisional")}
@@ -222,15 +223,19 @@ async def standards(fetcher, query):
             out.append((f"https://peps.python.org/pep-{int(best):04d}/", f"PEP {best}: {index[best]['title']}", "The proposal itself, from python.org."))
     if re.search(r"\bIANA\b", query):
         page = await fetcher.get("https://www.iana.org/protocols", render=False)
-        want, best = {stem(w) for w in words(query)}, (0, 0)
+        asked, best = " ".join(stem(w) for w in words(query)), (0, 0, 0)
         for path, name in re.findall(r'<a href="(/assignments/[^"#]+)[^"]*">([^<]+)</a>', page.text) if page.status == 200 else []:
-            short = re.sub(r"(?:[A-Z][\w-]* )+\(([A-Z][\w/-]*)\)", r"\1", name)  # "Hypertext Transfer Protocol (HTTP)" is asked for as HTTP
-            title = {stem(w) for w in words(short)} - {"registr", "the", "of", "for", "and"}
-            fit = (len(title & want) / len(title), len(title & want)) if title else (0, 0)
-            if fit > best and fit[0] >= 0.75 and fit[1] > 1:
-                best, hit = fit, (f"https://www.iana.org{path}/{path.split('/')[2]}.xhtml", name, "The registry itself, from IANA.")
-        out += [hit] if best[1] else []
-    return [{"url": u, "title": t, "date": None, "trust": 0.99, "why": why, "text": query, "primary": 2 - 0.1 * i} for i, (u, t, why) in enumerate(dict.fromkeys(out))][:3]
+            slug = path.split("/")[2]
+            # "Hypertext Transfer Protocol (HTTP)" is asked for as HTTP, "Resource Record (RR)" by its words, and some rows only make sense with the address
+            for called in (re.sub(r"(?:[A-Z][\w-]* )+\(([A-Z][\w/-]*)\)", r"\1", name), re.sub(r" \([^()]*\)", "", name), slug):
+                title = [w for w in (stem(w) for w in words(called)) if w not in ("iana", "registr", "the", "of", "for", "and")]
+                both = len(set(title) & set(asked.split()))
+                fit = (both, f" {' '.join(title)} registr" in asked, both / len(title)) if title else (0, 0, 0)
+                if fit > best and fit[2] >= 0.6 and both > 1:
+                    best, hit = fit, (f"https://www.iana.org/assignments/{slug}/{slug}.xhtml", name, "The registry itself, from IANA.")
+        guess = best[2] < 0.75
+        out += [hit] if best[0] else []
+    return [{"url": u, "title": t, "date": None, "trust": 0.99, "why": why, "text": query, "primary": 2 - 0.1 * i, "alone": not guess} for i, (u, t, why) in enumerate(dict.fromkeys(out))][:3]
 
 
 PRIZES = {"physics": r"\bphysic", "chemistry": r"\bchemi", "medicine": r"\bmedicin|\bphysiolog", "literature": r"\bliteratur", "peace": r"\bpeace\b", "economic": r"\beconomic"}

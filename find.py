@@ -823,7 +823,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     found = one_of_each(sorted(found, key=lambda r: -r["score"]))
     if found[0].get("primary"):  # the source itself: copies and retellings add nothing but reading
         found = [r for r in found if r.get("primary") or sources.at_home(r["url"], query) or urlsplit(r["url"]).hostname == urlsplit(found[0]["url"]).hostname]
-        if found[0].get("alone"):  # one person of many on that site: pages about the others are not the answer
+        if found[0].get("alone"):  # exactly the page asked for, by number, date or name: its neighbours on that site are not the answer
             found = [r for r in found if r.get("primary")]
         found = found[:max(2, sum(bool(r.get("primary")) for r in found))]
     if found[0]["first_hand"]:  # lists that copy each other would outvote the one page that measured

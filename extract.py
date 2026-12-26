@@ -370,19 +370,22 @@ def chart_text(svg):
 
 
 def chart_json(text):
-    """Chart data keeps names and numbers in separate lists. Put each number next to its name, and leave data we do not understand as it is."""
+    """Chart data keeps names and numbers in separate lists. Put each number next to its name, and leave data we do not understand as it is.
+    Also returns every string in the data as one plain text, for the check on what the page tries to say."""
     plain = lambda x: isinstance(x, (str, int, float)) and not isinstance(x, bool)
-    lists, notes = [], []
+    lists, notes, said = [], [], []
 
     def walk(x, key, depth=0):
-        if depth > 6:
-            return
+        if isinstance(x, str):
+            said.append(x)
         if isinstance(x, dict):
+            said.extend(x)
             name = next((str(x[k]) for k in ("label", "name", "title") if plain(x.get(k))), None)
             for k, v in x.items():
                 walk(v, name if name and isinstance(v, list) else k, depth + 1)
         elif isinstance(x, list) and x and all(map(plain, x)):
             lists.append((key, x))
+            said.extend(v for v in x if isinstance(v, str))
         elif isinstance(x, list):
             for v in x:
                 walk(v, key, depth + 1)
@@ -391,13 +394,13 @@ def chart_json(text):
 
     try:
         walk(json.loads(text), "data")
-        text = json.dumps(json.loads(text), ensure_ascii=False)  # with escaped letters readable, for the check on what we return
-    except (ValueError, RecursionError):
-        return text.strip()
+        text, said = ZERO_WIDTH.sub("", json.dumps(json.loads(text), ensure_ascii=False)), squash(" ".join(said))
+    except (ValueError, RecursionError):  # not data, so there is nothing to show and nothing we could check
+        return "", ""
     names = next((x for _, x in lists if all(isinstance(v, str) for v in x)), None)
     if not names or len(lists) < 2 or any(len(x) != len(names) for _, x in lists):
-        return text.strip()
-    return squash("; ".join(notes)) + "".join(f"\n{n}: " + ", ".join(f"{x[i]}" if k in ("data", "values", "value", "y") else f"{k} {x[i]}" for k, x in lists if x is not names) for i, n in enumerate(names))
+        return text, said
+    return ZERO_WIDTH.sub("", squash("; ".join(notes)) + "".join(f"\n{n}: " + ", ".join(f"{x[i]}" if k in ("data", "values", "value", "y") else f"{k} {x[i]}" for k, x in lists if x is not names) for i, n in enumerate(names))), said
 
 
 FURNITURE = re.compile(r"^table of contents$|^see (?:accompanying )?notes to|^the accompanying notes|integral part of", re.I)
@@ -558,10 +561,10 @@ def parse_html(html, url, css="", css_partial=False):
         flush(buf)
     for n in tree.css('script[type="application/json"]'):  # chart data shipped beside a canvas
         if tree.css_first("canvas") and len(n.text()) < 20000:
-            data = chart_json(n.text())
-            if is_order(data, strict):  # quote marks in data are not reported speech, so nothing is spared
+            data, said = chart_json(n.text())
+            if is_order(data, strict) or is_order(said, strict):  # quote marks in data are not reported speech, so nothing is spared
                 nonlocal_cut(1)
-            else:
+            elif data:
                 blocks.append(("chart", scrub(squash(n.attributes.get("id") or ""), strict)[0] or "Chart data", data))
     # not part of the text we return, but the reader should know the page tried
     cut += sum(scrub(squash(n.attributes.get(k) or ""))[1] > 0 for k in ("alt", "title", "aria-label") for n in tree.css(f"body [{k}]"))
