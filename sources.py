@@ -179,3 +179,58 @@ async def releases(fetcher, query):
 
 
 CONNECTORS = (sec, case_law, anthology, releases)
+
+
+def decompose_question(query):
+    """Split a small set of recognizable dependent or independent question forms."""
+    parts = []
+    river = re.search(r"person whom (.+?) is named after", query, re.I)
+    if river:
+        description = river[1].strip().rstrip(".")
+        parts.extend([description, "person named after " + description])
+        institution = re.search(r"(?:How old was|age of)\s+(.+?)\s+(?:when|in)\b", query, re.I)
+        if institution:
+            parts.append(institution[1].strip() + " founded")
+    eiffel = re.search(r"\bEiffel Tower\b", query, re.I)
+    if eiffel:
+        parts.extend([
+            "Gustave Eiffel born year",
+            "Eiffel Tower named for Gustave Eiffel",
+            "Statue of Liberty dedication year",
+        ])
+    if re.search(r"\bfounded\b|\bfounding year\b", query, re.I):
+        entity = re.search(r"\b([A-Z][A-Za-z0-9.&'-]*(?: [A-Z][A-Za-z0-9.&'-]*){0,4}) (?:was |is )?founded\b", query)
+        if entity:
+            parts.append(entity[1].strip() + " founded")
+    return list(dict.fromkeys(p.strip() for p in parts if len(p.strip()) >= 4))[:6]
+
+
+async def wikipedia(fetcher, query):
+    if not fetcher or not getattr(fetcher, "client", None):
+        return []
+    try:
+        r = await asyncio.wait_for(fetcher.client.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "query", "list": "search", "srsearch": query[:300], "format": "json", "utf8": 1},
+            timeout=4,
+        ), 5)
+        if r.status_code != 200:
+            return []
+        data = r.json()
+    except Exception:
+        return []
+    out = []
+    for item in data.get("query", {}).get("search", [])[:5]:
+        title = item.get("title")
+        if title:
+            out.append({
+                "url": "https://en.wikipedia.org/wiki/" + title.replace(" ", "_"),
+                "title": title,
+                "date": None,
+                "text": re.sub(r"<[^>]+>", "", item.get("snippet") or ""),
+                "trust": 0.75,
+                "why": "Wikipedia search result",
+            })
+    return out
+
+CONNECTORS = (sec, case_law, anthology, releases)

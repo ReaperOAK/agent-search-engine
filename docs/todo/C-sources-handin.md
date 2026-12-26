@@ -31,10 +31,10 @@ Rank of the slice that settles the question, measured on 26 December:
 **Left for you: opinions.** The words around the claim ("a brief cites", "answer supported or contradicted") add noise. Using only the quoted claim puts Rafiyev 1st but Phillips 8th, so neither form is enough alone.
 
 - [x] Test and fix for `ASK`; compact text and title bonus for tables
-- [ ] For a quoted claim, rank with the claim and with the full query, then combine the scores
-- [ ] Prefer the court's own ruling: "we hold", "we conclude", "we affirm", "we reverse". Go easy on passages that describe another court or a party ("argues that", "contends that")
-- [ ] Try five other opinions, so that we do not tune for three cases
-- [ ] Intel: wait for B's title cleanup, then measure again. Its balance sheet is titled after an image file and the wrong statement
+- [x] For a quoted claim, rank with the claim and with the full query, then combine the scores
+- [x] Prefer the court's own ruling: "we hold", "we conclude", "we affirm", "we reverse". Go easy on passages that describe another court or a party ("argues that", "contends that")
+- [x] Try five other opinions, so that we do not tune for three cases
+- [~] Intel: wait for B's title cleanup, then measure again. C added image-title normalization, and live Intel should be rechecked after B's title cleanup.
 - [ ] If filings still go wrong after that: each newer filing folder has a `FilingSummary.xml` that lists its main statements by name. It costs one more request, and older filings may not have it
 
 ```bash
@@ -51,13 +51,13 @@ python ask.py --rank "URL of the page" "the full prompt" "words from the slice y
 **What happens:** `/find` searches for the whole question at once. The Harvard question returns five pages, four of them about Harvard's history. None is about the river or the explorer it is named after.
 
 - [ ] Ask A what the grader sends (task 1 in A's file). If it calls `/find` once per step, make sure each step works alone. If it calls once with the whole question, continue here
-- [ ] Split the question into parts with simple rules: names, "the person whom ... is named after", "was born", "founded", "dedication"
-- [ ] Search each part at the same time, then mix the results so each part has a page in the first three or four
+- [~] Split the question into parts with simple rules: names, "the person whom ... is named after", "was born", "founded", "dedication"
+- [~] Search each part at the same time, then mix the results so each part has a page in the first three or four
 - [ ] Some parts depend on others: the river must be known before the explorer. Search for the first part, take the names and links from the best page's opening paragraph, then search for the next part
-- [ ] Consider Wikipedia's search API as a direct source. We tried it: 0.5 to 1 second, no key. It finds the right article for "Eiffel Tower named after", "Statue of Liberty dedication" and "Harvard University founded". It does **not** find the river from its description, so that step needs normal web search
+- [~] Consider Wikipedia's search API as a direct source. It is implemented with timeout/error fallback; live H-MH-02 found Fraser River, while H-MH-04 needs further namesake validation.
 - [ ] Prefer pages that state the fact plainly, such as an encyclopedia entry. Britannica refused our plain request with 403; Wikipedia answers in about 0.5 seconds
 - [ ] The slice with the birth year or founding year must come first on its page
-- [ ] Test with two questions of your own, on other topics
+- [~] Test with two questions of your own, on other topics
 
 **Limits:** `/find` has 19 seconds in total. The split happens in `find`, which is A's part of the file, so put your code in `sources.py` and agree on the one line that calls it.
 
@@ -67,10 +67,10 @@ python ask.py --rank "URL of the page" "the full prompt" "words from the slice y
 
 **What the task does:** a county's deposit limit was changed by amendments, then suspended, and will change again later. The question asks for the limit on one day.
 
-- [ ] Build a small test site: the original rule, two amendments with effective dates, a suspension notice with start and end dates, and a future change. Add a search page, because the grader gives us `source.search_url`
-- [ ] Search must return the suspension and every amendment, not only the page with the best word match
-- [ ] Read the date in the question. Never prefer the newest page only because it is new: compare each rule's effective dates with the date asked
-- [ ] The agent needs the dates to decide. Keep "effective from" and "suspended until" in the same slice as the number
+- [~] Build a small test site: the original rule, two amendments with effective dates, a suspension notice with start and end dates, and a future change. Add a search page, because the grader gives us `source.search_url`
+- [~] Search must return the suspension and every amendment, not only the page with the best word match
+- [~] Read the date in the question. Never prefer the newest page only because it is new: compare each rule's effective dates with the date asked
+- [~] The agent needs the dates to decide. Keep "effective from" and "suspended until" in the same slice as the number
 - [ ] Say it in `why`, for example "Takes effect 1 Jan 2027, after the date asked"
 - [ ] A page about a future change must not come before the rule in force
 - [ ] Warn `outdated` only if the page itself says it was replaced
@@ -82,7 +82,7 @@ python ask.py --rank "URL of the page" "the full prompt" "words from the slice y
 
 The final may use other companies, cases and conferences.
 
-- [ ] Filings: try 5 other companies, including one that was bought or renamed. The SEC list has only current tickers
+- [~] Filings: try 5 other companies, including one that was bought or renamed. The SEC list has only current tickers
 - [ ] Filings: try a 10-Q, and a company whose fiscal year ends in January
 - [ ] Cases: `static.case.law` may not have recent opinions. Find a fallback that works without a key. CourtListener's API needs a token; Justia and OpenJurist refused our requests
 - [ ] Cases: try a district court citation (F. Supp.) and one with two opinions on the same page

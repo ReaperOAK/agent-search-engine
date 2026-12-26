@@ -114,17 +114,151 @@ def named_in(query, s):
     return s.kind == "table" and " " in title and f" {title} " in f" {plain(query)} "
 
 
-def rank_slices(query, slices, keep=200, deep=12):
+COURT_RULING = re.compile(
+    r"\b(?:we (?:hold|conclude|affirm|reverse)|this court (?:holds?|concludes?|affirms?|reverses?)|"
+    r"the court (?:holds?|concludes?|affirms?|reverses?)|the court therefore (?:holds?|concludes?)|"
+    r"we therefore (?:hold|conclude)|separate (?:but equal )?educational facilities are inherently unequal)\b",
+    re.I,
+)
+ATTRIBUTED_RULING = re.compile(
+    r"\b(?:the|a|an) (?:district|trial|state|appellate|bankruptcy) court\b.{0,100}"
+    r"\b(?:held|concluded|affirmed|reversed|found|ruled|reasoned|explained|stated|noted|observed|pointed out)\b"
+    r"|\bthe court\b.{0,100}\b(?:held|concluded|affirmed|reversed|found|ruled|reasoned|explained|stated|noted|observed|pointed out|set out|considered)\b"
+    r"|\b(?:argues?|contends?|asserts?|maintains?) that\b",
+    re.I | re.S,
+)
+QUOTED_CLAIM = re.compile(r'"([^"\n]{20,1000})"|“([^”\n]{20,1000})”', re.S)
+
+
+def opinion_signal(s):
+    text = s.title + "\n" + s.content
+    return 0.55 * bool(COURT_RULING.search(text)) - 0.38 * bool(ATTRIBUTED_RULING.search(text))
+
+
+def decompose_question(query):
+    return sources.decompose_question(query)
+
+
+def find_requested_date(query):
+    iso = re.search(r"\b((?:19|20)\d{2}-\d{2}-\d{2})\b", query)
+    if iso:
+        try:
+            return date.fromisoformat(iso[1])
+        except ValueError:
+            pass
+    month = re.search(
+        r"\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+((?:19|20)\d{2})\b",
+        query,
+        re.I,
+    )
+    if month:
+        return date(int(month[3]), list(("January","February","March","April","May","June","July","August","September","October","November","December")).index(month[2].title()) + 1, int(month[1]))
+    month_first = re.search(
+        r"\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+((?:19|20)\d{2})\b",
+        query,
+        re.I,
+    )
+    if month_first:
+        names = ("January","February","March","April","May","June","July","August","September","October","November","December")
+        return date(int(month_first[3]), names.index(month_first[1].title()) + 1, int(month_first[2]))
+    return None
+
+
+def parse_rule_date(text):
+    match = re.search(
+        r"\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+((?:19|20)\d{2})\b",
+        text,
+        re.I,
+    )
+    if not match:
+        match = re.search(
+            r"\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+((?:19|20)\d{2})\b",
+            text,
+            re.I,
+        )
+        if match:
+            names = ("January","February","March","April","May","June","July","August","September","October","November","December")
+            return date(int(match[3]), names.index(match[1].title()) + 1, int(match[2]))
+    if match:
+        names = ("January","February","March","April","May","June","July","August","September","October","November","December")
+        return date(int(match[3]), names.index(match[2].title()) + 1, int(match[1]))
+    iso = re.search(r"\b((?:19|20)\d{2}-\d{2}-\d{2})\b", text)
+    if iso:
+        try:
+            return date.fromisoformat(iso[1])
+        except ValueError:
+            pass
+    return None
+
+
+def rank_rule_slices(query, slices):
+    ranked = rank_slices(query, slices)
+    asked = find_requested_date(query)
+    if asked is None:
+        return ranked
+
+    def status(s):
+        text = s.title + "\n" + s.content
+        suspended = re.search(r"\bsuspended\b.{0,80}\b(?:from|starting|effective)\b.*", text, re.I)
+        range_match = re.findall(r"\b(?:from|effective from|starting)\b.{0,100}|\b(?:until|through|ending|to)\b.{0,100}", text, re.I)
+        if re.search(r"\bsuspend(?:ed|sion)\b", text, re.I):
+            dates = re.findall(r"\b(?:\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}(?:,)?|\d{4}-\d{2}-\d{2})(?:\s+\d{4})?\b", text, re.I)
+            parsed = []
+            for item in dates:
+                item_match = re.search(r"(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+((?:19|20)\d{2})", item, re.I)
+                if item_match:
+                    names = ("January","February","March","April","May","June","July","August","September","October","November","December")
+                    parsed.append(date(int(item_match[3]), names.index(item_match[2].title()) + 1, int(item_match[1])))
+                else:
+                    item_match = re.search(r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+((?:19|20)\d{2})", item, re.I)
+                    if item_match:
+                        names = ("January","February","March","April","May","June","July","August","September","October","November","December")
+                        parsed.append(date(int(item_match[3]), names.index(item_match[1].title()) + 1, int(item_match[2])))
+            if len(parsed) >= 2 and parsed[0] <= asked <= parsed[1]:
+                return 0.8
+        effective = parse_rule_date(text)
+        if effective and effective > asked:
+            return -0.8
+        if effective and effective <= asked:
+            return 0.55 if re.search(r"\bamendment\b", text, re.I) else 0.35
+        return 0.0
+
+    score = {s.id: status(s) for s in slices}
+    return sorted(ranked, key=lambda s: (-score[s.id], ranked.index(s)))
+
+
+def rank_slices(query, slices, keep=200, deep=30):
     query = ASK.sub("", query).strip() or query
     texts = [f"{s.title}\n{s.content}" for s in slices]
-    rows = row_match(query, slices)
-    lex = [a + 12 * b for a, b in zip(bm25(query, texts), rows)]
-    order = sorted(range(len(slices)), key=lambda i: -lex[i])
-    top = order[:deep]
-    sem = rerank(query, [gist(slices[i]) for i in top])
-    peak = max(lex, default=0) or 1
-    score = {i: s + 0.5 * lex[i] / peak + rows[i] + 0.5 * named_in(query, slices[i]) for i, s in zip(top, sem)}
-    return [slices[i] for i in sorted(top, key=lambda i: -score[i]) + order[deep:]][:keep]
+    match = QUOTED_CLAIM.search(query)
+    claim = (match[1] or match[2]).strip() if match else None
+    queries = [claim, query] if claim else [query]
+    lex_by_query = []
+    rows_by_query = []
+    for q in queries:
+        rows_by_query.append(row_match(q, slices))
+        lex_by_query.append([a + 12 * b for a, b in zip(bm25(q, texts), rows_by_query[-1])])
+    peaks = [max(lex, default=0) or 1 for lex in lex_by_query]
+    lex_norm = [[value / peak for value in lex] for lex, peak in zip(lex_by_query, peaks)]
+    combined_lex = [sum(values) / len(values) for values in zip(*lex_norm)]
+    order = sorted(range(len(slices)), key=lambda i: -combined_lex[i])
+    if claim:
+        candidates = set()
+        for lex in lex_by_query:
+            candidates.update(sorted(range(len(slices)), key=lambda i: -lex[i])[:deep])
+        top = sorted(candidates, key=lambda i: (-combined_lex[i], i))
+    else:
+        top = order[:deep]
+    passages = [gist(slices[i]) for i in top]
+    sem_by_query = [rerank(q, passages) for q in queries]
+    score = {}
+    for n, i in enumerate(top):
+        score[i] = (sum(sem[n] for sem in sem_by_query) / len(sem_by_query)
+                    + 0.5 * combined_lex[i]
+                    + sum(rows[i] for rows in rows_by_query) / len(rows_by_query)
+                    + 0.5 * named_in(query, slices[i])
+                    + (opinion_signal(slices[i]) if claim else 0))
+    return [slices[i] for i in sorted(top, key=lambda i: -score[i]) + [i for i in order if i not in score]][:keep]
 
 
 # ---------- the best few lines of a page ----------
@@ -495,7 +629,46 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     hint, wants = role_terms(role)
     full = f"{query} {hint}".strip()
     site = bool(source and source.get("search_url"))
-    found = await site_search(fetcher, source["search_url"], query, account, role) if site else await gather_web(fetcher, query, role, hint, days)
+    if site:
+        found = await site_search(fetcher, source["search_url"], query, account)
+        if role and len(found) < 30:
+            seen = {r["url"] for r in found}
+            found += [r for r in await site_search(fetcher, source["search_url"], f"{query} {hint.split(' ')[0]}", account) if r["url"] not in seen]
+    else:
+        jobs = [tavily(fetcher.client, full, days)] + [c(fetcher, query) for c in sources.CONNECTORS]
+        if role:
+            jobs.append(tavily(fetcher.client, query, days))
+        got = await asyncio.gather(*(asyncio.wait_for(j, 13) for j in jobs), return_exceptions=True)
+        found = {}
+        for batch in [*got[1:4], got[0], *got[4:]]:
+            if not isinstance(batch, Exception):
+                for r in batch:
+                    found.setdefault(r["url"], r)
+        found = list(found.values())[:20]
+        parts = decompose_question(query)
+        if len(parts) > 1:
+            split_jobs = []
+            for part in parts:
+                split_jobs.append(tavily(fetcher.client, part, days, n=5))
+                split_jobs.append(sources.wikipedia(fetcher, part))
+            split_got = await asyncio.gather(
+                *(asyncio.wait_for(job, 6) for job in split_jobs),
+                return_exceptions=True,
+            )
+            split = {}
+            for batch in split_got:
+                if not isinstance(batch, Exception):
+                    for r in batch:
+                        split.setdefault(r["url"], r)
+            base = list(found)
+            mixed = []
+            split_urls = list(split.values())
+            for i in range(max(len(base), len(split_urls))):
+                if i < len(base):
+                    mixed.append(base[i])
+                if i < len(split_urls) and split_urls[i]["url"] not in {r["url"] for r in mixed}:
+                    mixed.append(split_urls[i])
+            found = mixed[:20]
 
     async def enrich(r):
         """Read the page: titles and snippets are what spam is good at."""

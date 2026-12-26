@@ -432,6 +432,13 @@ def parse_html(html, url, css="", css_partial=False):
                         title = lead or name or (path[-1][1] if path else "Table")
                         if path and path[-1][1] in PARTS or re.match(r"\W*v \W*t \W*e\b", clean[0][0]):  # a box of links
                             title = "Navigation"
+                        sheet = table_md(clean)
+                        if re.search(r"\.(?:jpg|jpeg|png|gif|bmp|tiff?)(?:\b|$)", title, re.I) and re.search(
+                            r"\b(?:total current assets|property,? plant|inventories|cash and cash equivalents)\b",
+                            "\n".join(sheet),
+                            re.I,
+                        ):
+                            title = "Consolidated Balance Sheets"
                         note = "" if not unit or unit in title else unit
                         blocks.append(("table", title[:180], (note, table_md(clean))))
                         recent.clear()

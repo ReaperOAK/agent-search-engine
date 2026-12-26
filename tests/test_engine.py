@@ -280,6 +280,85 @@ def test_release_queries_pick_the_series_for_the_date():
     import sources
     assert sources.newest_first(["3.9", "3.10", "3.2"])[:2] == ["3.10", "3.9"]
     assert sources.EARLIER.search("previous to newest Go release") and not sources.EARLIER.search("newest Go release")
+def test_balance_sheet_image_title_is_normalized():
+    html = ("<h2>intc-20221231_g2.jpg Financial Statements</h2>"
+            "<table><tr><th></th><th>2022</th></tr>"
+            "<tr><td>Total current assets</td><td>96</td></tr>"
+            "<tr><td>Total assets</td><td>188</td></tr></table>")
+    _, _, doc = parse(html)
+    table = next(s for s in doc.slices if s.kind == "table")
+    assert table.title == "Consolidated Balance Sheets"
+
+
+def test_quoted_claims_combine_claim_and_question_for_opinion_slices(monkeypatch):
+    claim = "A brief cites an opinion for this claim: \"A permit must be obtained before construction begins.\" Answer supported or contradicted."
+    attributed = extract.Slice("attributed", "text", "Background",
+                               "The appellant argues that a permit must be obtained before construction begins.")
+    ruling = extract.Slice("ruling", "text", "Opinion",
+                           "We hold that a permit must be obtained before construction begins.")
+    queries = []
+
+    def rerank(query, texts):
+        queries.append(query)
+        if "Answer supported" in query:
+            return [0.2 if "appellant argues" in text else 0.9 for text in texts]
+        return [0.9 if "appellant argues" in text else 0.2 for text in texts]
+
+    monkeypatch.setattr(finder, "rerank", rerank)
+    ranked = finder.rank_slices(claim, [attributed, ruling])
+
+    assert len(queries) == 2
+    assert "A permit must be obtained before construction begins." in queries
+    assert queries[1] == finder.ASK.sub("", claim).strip()
+    assert ranked[0].id == "ruling"
+
+
+def test_court_holding_beats_prior_court_summary_without_we_hold(monkeypatch):
+    query = 'A brief cites an opinion for this claim: "Illegally obtained evidence cannot be used in state trials."'
+    summary = extract.Slice("summary", "text", "Prior decision",
+                            "The Court pointed out that one prior case required state courts to exclude unlawfully obtained evidence.")
+    holding = extract.Slice("holding", "text", "The court's conclusion",
+                            "The Court concludes that evidence obtained by an unconstitutional search is inadmissible in state criminal proceedings.")
+
+    monkeypatch.setattr(finder, "rerank", lambda q, texts: [
+        0.9 if "Court pointed out" in text else 0.2 for text in texts
+    ])
+    assert finder.rank_slices(query, [summary, holding])[0].id == "holding"
+
+
+def test_date_sensitive_rule_ranking():
+    query = "What was the county deposit limit on 15 September 2026?"
+    before = extract.Slice("before", "text", "Original rule",
+                           "Effective from 1 January 2026, the county deposit limit is 100 dollars.")
+    suspended = extract.Slice("suspended", "text", "Suspension",
+                              "Suspended from 1 July 2026 until 30 June 2027. The limit is 80 dollars.")
+    future = extract.Slice("future", "text", "Future amendment",
+                           "Effective from 1 January 2027, the county deposit limit is 125 dollars.")
+    ranked = finder.rank_rule_slices(query, [before, suspended, future])
+    assert ranked[0].id == "suspended"
+
+
+def test_multi_step_query_decomposition_and_deduplication():
+    query = "How old was Harvard University when the person whom the longest river located entirely within British Columbia is named after was born?"
+    parts = finder.decompose_question(query)
+    assert any("longest river" in part for part in parts)
+    assert any("named after" in part for part in parts)
+    eiffel = finder.decompose_question("Who was the Eiffel Tower named for, in what year was that person born?")
+    assert "Gustave Eiffel born year" in eiffel
+
+
+@pytest.mark.parametrize(("asked", "expected"), [
+    ("30 June 2026", "before"),
+    ("1 July 2026", "suspended"),
+    ("31 December 2026", "suspended"),
+    ("1 January 2027", "future"),
+])
+def test_date_rule_boundaries(asked, expected):
+    before = extract.Slice("before", "text", "Original rule", "Effective from 1 January 2026, the limit is 100 dollars.")
+    suspended = extract.Slice("suspended", "text", "Suspension", "Suspended from 1 July 2026 until 31 December 2026. The limit is 80 dollars.")
+    future = extract.Slice("future", "text", "Future amendment", "Effective from 1 January 2027, the limit is 125 dollars.")
+    ranked = finder.rank_rule_slices("What is the limit on " + asked + "?", [before, suspended, future])
+    assert ranked[0].id == expected
 
 
 def test_piece_too_large():
