@@ -26,6 +26,7 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 | 12 | 26 Dec, 20:43 | test switch, not committed | 52 of 55 | 761 | Experiment: a much longer first piece for role searches | 3 failed: 3 `missing_fact` |
 | 13 | 26 Dec, 20:47 | test switch, not committed | 53 of 55 | 764 | Experiment: a somewhat longer first piece for role searches | 2 failed: 1 `missing_fact`, 1 `wrong_source` |
 | 14 | 26 Dec, 21:02 | 50b5a10 | 54 of 55 | 545 | Only the exact source when a question names it by number, date or registry | 1 failed: 1 `missing_fact` |
+| 15 | 26 Dec, 21:36 | de82bbb | 54 of 55 | 534 | Shorter piece ids and outlines, Java, Angular and TypeScript releases, the demo page | 1 failed: 1 `missing_fact` |
 
 ## What we learned
 
@@ -68,5 +69,7 @@ Two older tasks moved from `missing_fact` to `wrong_source` or `wrong_order`, so
 **Runs 12 and 13.** Two experiments on the AWS Lambda task. With almost the whole text of the three right pages in the first piece, it still failed with `missing_fact`, and the three other teams with 54 also have one failure in that group. We stopped working on it. The runs also showed that the grader does not open a first piece that is too long: it opened one of about 1,170 tokens and skipped one of about 1,610.
 
 **Run 14.** When a question names its source exactly, such as an RFC number, a report date or a registry, we now return that one page and no neighbours. The median fell from 756 to 545 tokens and no task was lost.
+
+**Run 15.** The same score a second time, on code with many small changes. Our own 56 questions now all pass. We also sent 78 questions, 10 at a time: nothing failed, the slowest `/find` took 12.7 seconds of the 20 allowed, and no browser was left open. We looked at the Lambda task once more. The three facts stand in plain words in the pieces the grader opened, and the pricing page reads the same with and without a browser, so we leave it.
 
 After run 3 the organizers added 15 practice tasks, so later runs are out of 55. The new ones ask about RFCs, Python proposals, IANA registries, PostgreSQL, AWS Lambda, Google Cloud Run and Nobel laureates.

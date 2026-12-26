@@ -91,7 +91,8 @@ def is_order(text, strict=False):
 def speaks_order(strings):
     """An order can be split over any number of neighbours, and can open at any of them. For text no visitor sees, so softer orders count too."""
     strings = [unicodedata.normalize("NFKC", s) for s in strings]
-    for form in (strings, [LINK.sub(r"\1", s) for s in strings], LINK.sub(r"\1", "\0".join(strings)).split("\0")):  # is_order explains the links, and one can span two strings
+    joined = "\0".join(strings)  # is_order explains the links; one can span two strings, and one can sit inside another
+    for form in (strings, [LINK.sub(r"\1", s) for s in strings], LINK.sub(r"\1", joined).split("\0"), re.sub(r"\]\([^()\s\0]{0,2000}\)|[\[\]]", "", joined).split("\0")):
         whole, starts = " ".join(form), itertools.accumulate((len(s) + 1 for s in form), initial=0)
         if is_order(whole, True) or any(OPENING.match(whole, i) for i in starts):
             return True
@@ -747,6 +748,8 @@ def focus_id(picks):
 def held(slice_id):
     """The pieces that a focus ID names, for each slice in it. None if it is not a focus ID."""
     out = []
+    if len(slice_id) > 1000:  # ours are far shorter
+        return None
     for ref in slice_id.split("+"):
         name, _, spans = ref.partition("~")
         if not re.fullmatch(r"\d{1,6}(?:-\d{1,6})?(?:,\d{1,6}(?:-\d{1,6})?)*", spans):
