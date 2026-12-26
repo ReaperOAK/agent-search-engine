@@ -123,7 +123,7 @@ Measured on 26 December around 15:10 IST on A's laptop, with `python ask.py --al
 | Correct filing or opinion listed first | All 9 filing and case tasks |
 | Balance sheet is the first slice | 5 of 6 filings. Intel is 3rd |
 | Deciding sentence's slice | Phillips 2nd, Brown 2nd, Rafiyev 3rd |
-| ACL front matter | Both editions listed first. The 2026 count is in the first slice; 2025 not checked again |
+| ACL front matter | Both editions listed first. The slice with the main conference count is 1st for 2026 and 2nd for 2025 |
 | Django release dates | Wrong kind of source: third-party pages come first, not the official release notes |
 | Multi-step questions | Only one hop is covered. The Harvard question returns no page about the river or the explorer |
 | Roles | A different first page for each role, in both tasks |

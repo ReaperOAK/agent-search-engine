@@ -68,7 +68,7 @@ python ask.py --rank "https://en.wikipedia.org/wiki/Prompt_injection" "what is p
 
 **State:** every PDF slice is titled "Page N", and PDF tables come out as loose text.
 
-- [ ] A5-07: the slice with the main conference count now comes first for 2026. Check 2025, and check that the count and its label are easy to read. Split PDF text at its own headings, and use the heading in the title
+- [ ] A5-07: the slice with the main conference count now ranks 1st for 2026 and 2nd for 2025, behind one about oral presentations. Fix 2025, and check that the count and its label are easy to read. Split PDF text at its own headings, and use the heading in the title
 - [ ] Read tables with `pdfplumber`, which is already installed. Numbers must keep their row and column headers
 - [ ] Keep it fast: these PDFs parse in about 1 second now. Look for tables only on pages that seem to have one
 
