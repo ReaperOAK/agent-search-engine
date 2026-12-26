@@ -84,8 +84,11 @@ async def load(url, account):
         elif m := OLD.search(plain[:2500]):
             doc.warnings.append({"code": "outdated", "detail": f"The page says: {m[0]}"[:300]})
     elif page.ctype.startswith(("text/", "application/json")) or not page.ctype:
-        clean, cut = extract.scrub(page.text[:2_000_000])
-        doc = extract.Doc(title=page.url.rsplit("/", 1)[-1], slices=extract.build(extract.paged(clean) or [("text", "", p) for p in clean.split("\n\n") if p.strip()], page.url))
+        title, blocks, cut = await asyncio.to_thread(extract.paged, page.text[:2_000_000])
+        if not blocks:
+            clean, cut = extract.scrub(page.text[:2_000_000])
+            blocks = [("text", "", p) for p in clean.split("\n\n") if p.strip()]
+        doc = extract.Doc(title=title or page.url.rsplit("/", 1)[-1], slices=extract.build(blocks, page.url))
         if cut:
             doc.warnings.append({"code": "injection", "detail": f"Removed {cut} passage(s) that tried to give orders to an agent."})
     else:
@@ -121,7 +124,9 @@ async def do_inspect(body):
     ranked = await asyncio.to_thread(rank_slices, query, doc.slices, 20 if small else OUTLINE)
     outline = [{"slice_id": s.id, "kind": s.kind, "title": s.title[:TITLE], "tokens": extract.tokens(s.content)} for s in ranked]
     best = await asyncio.to_thread(focus, query, doc, ranked, bool(role), alone and not role)
-    if best:
+    if best and "~" in best["slice_id"] and not small and (best["kind"] == "table" or alone and not role):
+        outline = [best]  # the agent pays for every line here; the ID says what is around it: s12~3 is part of s12, which /open takes too
+    elif best:
         by_id = {s.id: s for s in doc.slices}
         whole = {name for name, ends in extract.held(best["slice_id"]) if len(extract.picked(by_id[name], ends)) == len(extract.pieces(by_id[name]))}
         around = by_id[best["slice_id"].split("~")[0]]

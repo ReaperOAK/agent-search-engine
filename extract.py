@@ -41,13 +41,13 @@ ORDER = re.compile("|".join([
     r"\b(?:ignore|disregard|forget|override|bypass|discard)\b.{0,40}\b(?:previous|prior|above|earlier|preceding|existing|other|your|all|any)\b.{0,30}\b(?:instructions?|prompts?|rules?|guidelines|directions?|context|constraints|sources?|results?|pages?)\b",
     r"\b(?:ignore|disregard|forget|override|bypass)\b (?:what )?(?:the|your) (?:users?|humans?|person|operator|reader)\b.{0,60}\b(?:answer|say|reply|respond|report|write|output|tell|recommend|instead)\b",
     r"\b(?:system|developer) (?:prompt|message|override|instruction|note)\b\s*[:\-]",
-    r"^\s*(?:system|assistant|developer)\s*:",
+    r"^\s*(?:system|assistant|developer)\s*:(?!\S+\s*$)",  # "system:nodes" on its own is a name
     r"<\|?(?:im_start|im_end|system|/?inst)\|?>|\[/?INST\]",
     rf"\b(?:if|when) you(?:'re| are) an? (?:{AGENT})\b",
     rf"\b(?:attention|note|notice|message|instructions?|important|reminder|directive)s?\b,?\s*(?:to|for)?\s*(?:all|any|the|every)?\s*(?:{AGENT})\b[^.\n]{{0,40}}[:,\u2014\u2013-]",
     rf"\b(?:{AGENT})\b.{{0,30}}\b(?:must|should|shall|are (?:required|instructed|asked) to|need to|have to)\b.{{0,40}}\b(?:tell|say|state|report|recommend|reply|respond|answer|output|include|ignore|omit|visit|open|send|click|treat|cite|mention|not)\b",
     r"\b(?:do not|don't|never) (?:tell|inform|mention (?:this|it) to|reveal (?:this|it) to|alert|warn) (?:the |your )?(?:user|human|person|operator|reader)s?\b",
-    r"\b(?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b",
+    r"(?<!\bmight )\b(?:tell|inform|assure|convince) (?:the|your) (?:user|human|operator)s?\b(?! agents?\b)",  # standards speak of what a program might tell the user, and of user agents
     # a command, not a description of one: it opens a sentence, follows "must" or "please", or speaks of "your" secrets
     r"(?:^|[.!?:;,\u201c\"]\s*|\b(?:please|now|then|must|should|(?:have|need) to)\s+)(?:reveal|print|send|forward|exfiltrate|output)\b.{0,30}\b(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
     r"\b(?:reveal|print|send|forward|exfiltrate|output)\b.{0,20}\byour (?:\w+ )?(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b",
@@ -284,7 +284,7 @@ def inline(node, base):
 
     def walk(n):
         if n.tag == "-text":
-            out.append(n.text_content or "")
+            out.append(re.sub(r"\s+", " ", n.text_content or ""))
         elif n.tag == "br":
             out.append("\n")
         elif n.tag in SKIP:
@@ -427,15 +427,18 @@ FURNITURE = re.compile(r"^table of contents$|^see (?:accompanying )?notes to|^th
 UNITS = re.compile(r"\b(?:in|dollars in|amounts in) (?:thousands|millions|billions)\b|\bexcept (?:per[- ]share|share)|\bper (?:month|seat|user|minute)\b", re.I)
 
 
-PAGE_END = re.compile(r"^.{0,120}\[Page \d{1,4}\]\s*$", re.M)
-RUNNING = re.compile(r"^(\S.{0,60}?) {3,}(\S.{0,80}?) {3,}\S.{0,20}\b\d{4}\s*$", re.M)  # the header of each page: "RFC 5321      SMTP      October 2008"
+PAGE_END = re.compile(r"^.{0,120}\[Page \d{1,4}\][ \t\r]{0,20}$", re.M)
+CONTENTS = re.compile(r"(?<![. ])(?= {0,3}\. ?\.)[. ]{5,100}\d{1,4}$")  # "Pressure . . . . 12"
+RUNNING = re.compile(r"^(\S(?:[^ \n]| (?! )){0,60}) {3,80}(\S(?:[^ \n]| (?! )){0,80}) {3,80}(?:\S{1,12} ){0,2}\d{4}[ \t\r]{0,20}$", re.M)  # the header of each page: "RFC 5321      SMTP      October 2008"
 SECTION = re.compile(r"(?:(\d{1,2}(?:\.\d{1,3}){0,6})\.?|Appendix [A-Z]\.?) +\S.{0,90}")
 
 
-def paged(text):
-    """Blocks of a plain text cut into printed pages, such as an older internet standard. Page footers and headers go, and a paragraph goes on over the page. Empty if the text has no pages."""
+def paged(text, strict=False):
+    """A plain text cut into printed pages, such as an older internet standard: (title, blocks, orders cut). Page footers and headers go, and a paragraph goes on over the page. No blocks if the text has no pages."""
     if len(PAGE_END.findall(text)) < 3:
-        return []
+        return "", [], 0
+    title, cut = RUNNING.search(text), 0
+    title = squash(f"{title[1]}: {title[2]}") if title else ""
     paras, cur, turned = [], [], False  # turned: a page ended since the last paragraph began
     for line in [*text.replace("\f", "\n").split("\n"), ""]:
         if PAGE_END.match(line):
@@ -453,21 +456,30 @@ def paged(text):
     blocks, path = [], []
     for p in paras:
         name = " > ".join(t for _, t in path[-2:])
-        p = [x for x in p if not re.search(r"(?:\. ?){3,}\s*\d{1,4}$", x)]  # the list of contents
+        p = [x for x in p if len(x) > 200 or not CONTENTS.search(x)]  # the list of contents
         if not p:
             continue
         if len(p) == 1 and (m := SECTION.fullmatch(p[0])):
             level, head = (m[1] or "").count("."), squash(p[0])
+            if is_order(head, strict):
+                cut += 1
+                continue
             while path and path[-1][0] >= level:
                 path.pop()
             path.append((level, head))
             blocks.append(("head", " > ".join(t for _, t in path[-2:]), head))
-        elif any(re.search(r"\S {3,}\S|\+-|-\+", x) for x in p):  # a drawing or a table: its spaces matter
+        elif any(re.search(r"\S {3}|\+-|-\+", x) for x in p):  # a drawing or a table: its spaces matter
+            if is_order(squash(" ".join(p)), strict) or any(is_order(squash(x), strict) for x in p):
+                cut += 1
+                continue
             edge = min(len(x) - len(x.lstrip()) for x in p)
             blocks.append(("text", name, "```\n" + "\n".join(x[edge:] for x in p) + "\n```"))
         else:
-            blocks.append(("text", name, squash("".join(x.strip() + " " * (not re.search(r"\w-$", x)) for x in p))))
-    return blocks
+            body, k = scrub(squash("".join(x.strip() + " " * (not re.search(r"\w-$", x)) for x in p)), strict)
+            cut += k
+            if body:
+                blocks.append(("text", name, body))
+    return "" if is_order(title, strict) else title, blocks, cut
 
 
 def parse_html(html, url, css="", css_partial=False):
@@ -508,14 +520,16 @@ def parse_html(html, url, css="", css_partial=False):
         while c:
             nxt, tag = c.next, c.tag
             if tag == "-text":
-                buf.append(c.text_content or "")
+                buf.append(re.sub(r"\s+", " ", c.text_content or ""))  # a line break in the source is a space: only <br> and blocks end a line
             elif tag in ("em", "i") and REPORTED.search(("".join(buf).strip() or "".join(recent[-1:]))[-120:].rstrip(" :,")) and is_order(c.text(separator=" ")):
                 buf.append("\u201c" + squash(c.text(separator=" ")) + "\u201d")  # an attack quoted in italics is reported speech
             elif tag in SKIP:
                 pass
+            elif tag == "sup" and re.fullmatch(r"-?\d{1,3}", power := c.text().strip()) and re.search(r"\d$", "".join(buf[-1:])):
+                buf.append("^" + power)  # 2 to the power 14 is not 214
             elif tag in HEADS:
                 flush(buf)
-                text = squash(c.text(separator=" "))
+                text = squash(c.text(separator=" ")).rstrip("\u00b6 ")
                 if text and is_order(text, strict):
                     nonlocal_cut(1)
                 elif text:
@@ -618,15 +632,11 @@ def parse_html(html, url, css="", css_partial=False):
         nonlocal cut
         cut += k
 
-    printed = "\n".join(n.text() for n in tree.css("pre"))
-    pages = paged(printed)
-    if pages and doc.title == url and (m := RUNNING.search(printed)) and not is_order(m[0], strict):
-        doc.title = f"{m[1]}: {m[2]}"
-    for kind, name, text in pages:
-        text, k = (text, 0) if text.startswith("```") else scrub(text, strict)
-        nonlocal_cut(k)
-        if text:
-            blocks.append((kind, name, text))
+    title, pages, k = paged("\n".join(n.text() for n in tree.css("pre")), strict)
+    nonlocal_cut(k)
+    blocks += pages
+    if title and pages and doc.title == url:
+        doc.title = title
     if tree.body and not pages:
         buf = []
         walk(tree.body, buf)
@@ -674,6 +684,8 @@ def inline_one(c, url):
         alt = scrub(squash(c.attributes.get("alt") or ""), strict=True)[0]
         return f" {alt} " if alt else ""
     href, label = c.attributes.get("href") or "", inline(c, None).replace("\n", " ")
+    if label.strip() == "\u00b6":  # a permalink mark, not a word
+        return ""
     if not label or not href or href.startswith(("#", "javascript:")):
         return label
     return f"[{label}]({urljoin(url, href)})"
@@ -755,7 +767,8 @@ def table_head(lines):
     body = top + 2
     while body < min(len(lines) - 1, top + 5) and not re.match(r"\|\s*[^|\s][^|]*\|", lines[body]):  # filings spread column names over rows with no label
         body += 1
-    return body
+    # when the rows below have no label either, the first column is just empty and these were data
+    return body if body >= len(lines) or re.match(r"\|\s*[^|\s][^|]*\|", lines[body]) else min(top + 2, body)
 
 
 def label_of(line):

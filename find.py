@@ -223,7 +223,8 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
 BACK = re.compile(r"^(?:.* > )?(?:references?|notes?|citations?|sources?|bibliography|external links|further reading|see also|footnotes?|head matter|navigation|web resources|related\b.*)(?::|$)", re.I)
 WINDOW, FOCUS = 80, 420  # tokens
 SENTENCE, BRIEF = 40, 160  # the same, on a page that is the one source
-SHORT = 80
+NEW = 0.5  # how much a passage gains when it covers a part of the question that the others leave open
+SHORT = 200  # a section or table up to this size is not cut
 TITLE = 60  # characters; the agent pays for these too
 WEAK = 0.3  # a passage that scores under this share of the best one is left out
 
@@ -232,7 +233,7 @@ def content_words(t):
     return [w for w in re.findall(r"[a-z0-9][a-z0-9'-]+", t.lower()) if w not in STOP]
 
 
-CITATION = re.compile(r",? ?\b\d{1,4} (?:[A-Z][A-Za-z]*\.? ?){1,4}(?:[23]d|4th)? \d{1,5}\b(?: ?\([^)]{4,40}\))?|\bmajority opinion\b")
+CITATION = re.compile(r",? ?\b\d{1,4} (?:[A-Z][A-Za-z]*\.? ?){1,4}(?:[23]d|4th)? \d{1,5}\b(?: ?\([^)]{4,40}\))?|\bmajority opinion\b|\bper curiam\b")
 
 
 def stems(t):
@@ -339,6 +340,24 @@ def best_windows(query, doc, n=4):
     return "\n".join((units[i][2] + units[i][3])[:500] for i in sorted(range(len(units)), key=lambda i: -base[i])[:n])
 
 
+NAME = re.compile(r"\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b")  # a setting, a constant, a field
+
+
+def defined(query, doc):
+    """The entry that defines a name in the query: its line in a list of settings, up to the next one."""
+    for name in dict.fromkeys(NAME.findall(query)):
+        for s in doc.slices:
+            ps = extract.pieces(s) if s.kind == "section" else []
+            for i, p in enumerate(ps[:-1]):
+                if len(p) < 80 and re.match(rf"\W{{0,4}}{name}\b(?! \w)", p):
+                    end = next((j for j in range(i + 2, len(ps)) if len(ps[j]) < 80 and NAME.match(ps[j].lstrip("- `*"))), len(ps))
+                    run = list(range(i, end))
+                    while len(run) > 2 and extract.tokens(extract.part(s, run)) > BRIEF:
+                        run.pop()
+                    return s, run
+    return None
+
+
 def focus(query, doc, ranked, role=False, brief=False):
     """The few lines of the page that bear most on the query, word for word, as one slice. None when the page is short already. Brief: this page is the one source, so a few exact sentences do."""
     if not doc.slices:
@@ -374,23 +393,34 @@ def focus(query, doc, ranked, role=False, brief=False):
     must = {i for i in must.values() if i is not None}
     good = max(score.values()) * WEAK
     must.discard(order[0])
-    order = [order[0], *sorted(must, key=lambda i: -score[i]), *(i for i in order[1:] if i not in must and score[i] >= good)]
-    picks, used, told = {}, 0, []
-    for i in order:
-        s, run, *_ = units[i]
-        n, words = extract.tokens(texts[i]), set(content_words(units[i][3]))
+    first, rest = [order[0], *sorted(must, key=lambda i: -score[i])], [i for i in order[1:] if i not in must and score[i] >= good]
+    has = {i: set(content_words(stems(texts[i]))) for i in top}
+    asked = {w: math.log(1 + len(top) / n) for w in set(content_words(stems(short))) if (n := sum(w in h for h in has.values()))}  # rare words say more
+    news = lambda i: sum(v for w, v in asked.items() if w in has[i] and w not in seen) / (sum(asked.values()) or 1)
+    picks, used, told, seen = {}, 0, [], set()
+    if entry := defined(query, doc):
+        text = extract.part(*entry)
+        picks, used, told = {entry[0].id: entry[1]}, extract.tokens(text), [set(content_words(text))]
+        seen = set(content_words(stems(text)))
+    while first or rest:  # next comes what is good and speaks of a part of the question not yet covered
+        i = first.pop(0) if first else rest.pop(max(range(len(rest)), key=lambda k: score[rest[k]] + NEW * news(rest[k])))
+        s, run, head, text = units[i]
+        n, words = extract.tokens(text if s.id in picks else head + text), set(content_words(text))
         if any(len(words & t) > 0.6 * len(words) for t in told):  # a summary and the text it sums up say the same thing
             continue
         if used and used + n > (BRIEF if brief else FOCUS):
             break
-        picks.setdefault(s.id, []).extend(run)
+        size = extract.tokens(s.content)
+        if s.kind != "chart" and size <= SHORT and (not brief or s.kind == "table" or s.content.startswith("## ")):
+            if s.id not in picks or len(picks[s.id]) < len(extract.pieces(s)):  # half of a short fact box misleads: take all of it
+                picks[s.id], n = list(range(len(extract.pieces(s)))), size if brief else n
+        else:
+            picks.setdefault(s.id, []).extend(run)
         used += n
         told.append(words)
-    for s in doc.slices:  # half of a short fact box misleads: take all of it
-        if s.id in picks and s.kind != "chart" and extract.tokens(s.content) <= (200 if s.kind == "table" or not brief else SHORT):
-            picks[s.id] = range(len(extract.pieces(s)))
-    ref = extract.focus_id(list(picks.items()))
-    return {"slice_id": ref, "kind": "section", "title": f"Best passages: {units[order[0]][0].title.split(': ')[0].split(' > ')[-1]}"[:TITLE], "tokens": extract.tokens(extract.open_focus(doc, ref))}
+        seen |= has[i]
+    ref, first = extract.focus_id(list(picks.items())), next(s for s in doc.slices if s.id == next(iter(picks)))
+    return {"slice_id": ref, "kind": "section", "title": f"Best passages: {first.title.split(': ')[0].split(' > ')[-1]}"[:TITLE], "tokens": extract.tokens(extract.open_focus(doc, ref))}
 
 
 # ---------- web search ----------
