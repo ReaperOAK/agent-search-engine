@@ -580,7 +580,7 @@ def parse_html(html, url, css="", css_partial=False):
                         nonlocal_cut(k)
                         near = [x for t in recent[-6:] for x in t.split("\n") if len(x) < 200 and not FURNITURE.search(x)]
                         unit = next((x for x in reversed(near) if UNITS.search(x)), "")
-                        near = [x for x in near if 6 < len(x) and x != unit and "](" not in x and not re.fullmatch(r"[\W\d]+", x)]
+                        near = [x for x in near if 6 < len(x) and x != unit and not x.startswith("- ") and len(LINK.sub("", x)) > 6 and not re.fullmatch(r"[\W\d]+", x)]
                         name = next((x for x in near if re.search(r"statements?|sheets?|schedule|summary|table", x, re.I)), near[-1] if near else "")
                         title = lead or name or (path[-1][1] if path else "Table")
                         if path and path[-1][1] in PARTS or re.match(r"\W*v \W*t \W*e\b", clean[0][0]):  # a box of links
@@ -594,7 +594,7 @@ def parse_html(html, url, css="", css_partial=False):
                             title = "Consolidated Balance Sheets"
                         note = "" if not unit or unit in title else unit
                         if scrub(" ".join([title, note, *filter(None, clean[0]), *filter(None, clean[min(1, len(clean) - 1)])]), strict)[1]:  # begun above the table
-                            title, note = path[-1][1] if path else "Table", ""
+                            title, note = "Table", ""
                             nonlocal_cut(1)
                         blocks.append(("table", title[:180], (note, table_md(clean))))
                         recent.clear()
@@ -689,14 +689,14 @@ OPINION = re.compile(r"(?:(?:lead|majority|plurality|unanimous|per|curiam|combin
 
 def whole_rows(rows, strict):
     """A table without the rows that together hold an order, read along the rows or down a column. Quoted attacks stay."""
-    said = lambda part: scrub(" ".join(x for r in part for x in r if x), strict)[1] or any(scrub(" ".join(filter(None, col)), strict)[1] for col in itertools.zip_longest(*part))
-    if not rows or not said(rows):
+    bare = [[QUOTED.sub(" ", x) for x in r] for r in rows]  # a quotation opens and closes in one cell; an inch mark in another cell must not hide an order
+    said = lambda part: is_order(" ".join(x for r in part for x in r if x), strict) or any(is_order(" ".join(filter(None, col)), strict) for col in itertools.zip_longest(*part))
+    if not rows or not said(bare):
         return rows, 0
     for size in (2, 3, 4):
-        bad = {j for i in range(len(rows) - size + 1) if said(rows[i:i + size]) for j in range(i, i + size)}
-        rest = [r for i, r in enumerate(rows) if i not in bad]
-        if bad and not said(rest):
-            return rest, 1
+        bad = {j for i in range(len(rows) - size + 1) if said(bare[i:i + size]) for j in range(i, i + size)}
+        if bad and not said([r for i, r in enumerate(bare) if i not in bad]):
+            return [r for i, r in enumerate(rows) if i not in bad], 1
     return [], 1
 
 
@@ -843,7 +843,7 @@ def part(s, picks, links=False):
         head = table_head(all_)
         rows = [all_[i] for i in sorted(picks) if head <= i < len(all_)]
         lead, names = [x for x in all_[:head] if x and not x.startswith("|")], [x for x in all_[:head] if x.startswith("|")]
-        lead = [y for x in lead if (y := ENDS.split(x)[0] if len(x) > 120 else x) and not (len(y) > 80 and y.endswith(".") and not UNITS.search(y))]  # a long sentence is the text above, not a title
+        lead = [y for x in map(functools.partial(LINK.sub, r"\1"), lead) if (y := ENDS.split(x)[0] if len(x) > 120 else x) and not (len(y) > 80 and y.endswith(".") and not UNITS.search(y))]  # a long sentence is the text above, not a title
         text = "\n".join([*lead, "", *filled(names, rows)]).strip()
         flat = squash(re.sub(r"\|(?: ?:?-+:? ?\|)*", " ", text))  # what a reader sees when the cells run together
         return s.content if is_order(text) or is_order(flat) else text  # leaving out rows, columns or sentences must not make a new order
@@ -893,13 +893,24 @@ def picked(s, ends):
     return [i for i in range(len(pieces(s))) if any(e[0] <= i <= e[-1] for e in ends)]
 
 
-def tight(m):
-    """A table line without padding: the agent pays for spaces and rulers too."""
-    return re.sub(r" *(?<!\\)\| *", "|", re.sub(r"(?<=\| )-{3,}(?= \|)", "-", m[0]))
+def tight(text):
+    """A table without padding, long rulers and outer pipes. The spaces around inner pipes stay: without them the words of two cells read as one."""
+    out = []
+    for line in text.split("\n"):
+        if line.startswith("|"):
+            cells = [x.strip() for x in re.split(r"(?<!\\)\|", line)[1:]]
+            cells = cells[:-1] if cells[-1] == "" else cells
+            if cells and all(re.fullmatch(r":?-{3,}:?", x) for x in cells):
+                line = "|".join("-" * len(cells)) if len(cells) > 1 else "|-|"
+            else:
+                line = " | ".join(cells)
+                line = line if len(cells) > 1 and cells[0] and cells[-1] else f"| {line} |"
+        out.append(line)
+    return "\n".join(out)
 
 
 def open_focus(doc, slice_id):
-    """The pieces an ID names. A dot at its end: the page was the only result, so the agent has just read its title, and the first heading in the outline."""
+    """The pieces an ID names. A dot at its end: the question names this page, and the outline had the first heading."""
     by_id, out, last = {s.id: s for s in doc.slices}, [], None
     known = slice_id.endswith(".")
     short, refs = is_short(doc), held(slice_id)
@@ -915,9 +926,9 @@ def open_focus(doc, slice_id):
         if known and not out:
             text = text.removeprefix(f"## {head.split(' > ')[-1]}\n") or text
             last = head
-        out.append(text if s.kind == "table" or text.startswith("## ") or head in (last, doc.title) else f"## {head}\n{text}")
+        out.append(tight(text) if s.kind == "table" else text if text.startswith("## ") or head in (last, doc.title) else f"## {head}\n{text}")
         last = head
-    text = re.sub(r"^\|.*\|$", tight, "\n\n".join(out), flags=re.M)
+    text = "\n\n".join(out)
     if known or re.fullmatch(r"[\w.-]*\d[\w.-]*|Document", title):  # a file name says nothing
         return text
     return text if re.split(r" [|\u2013\u2014-] ", title)[0].lower() in text.lower() else f"# {title}\n\n{text}"  # a piece on its own must say what it is about

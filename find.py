@@ -371,10 +371,13 @@ def variant(query, title, text):
     return any(a in names and b.lower() not in known for a, b in re.findall(r"\b([A-Z]\w+) (?=([A-Z]\w+))", text[:120]))
 
 
-def clip(title, brief):
-    """A title cut between words. A table says its own title, so with one entry in the outline a few words do."""
-    most = TITLE * (0.6 if brief else 1)
-    return title if len(title) <= most else title[:int(most)].rsplit(" ", 1)[0]
+def clip(title):
+    return title if len(title) <= TITLE else title[:TITLE].rsplit(" ", 1)[0]
+
+
+def names(query, title):
+    """Whether the question already names the page: by citation, by number, or by the first part of its title."""
+    return bool(CITATION.search(query)) or re.split(r": | [|\u2013\u2014-] ", title)[0].lower() in query.lower()
 
 
 def focus(query, doc, ranked, role=False, brief=False):
@@ -384,6 +387,7 @@ def focus(query, doc, ranked, role=False, brief=False):
     if extract.is_short(doc):  # one slice holds it all, except stray words such as a site name on its own
         ref = extract.focus_id([(s.id, range(len(extract.pieces(s)))) for s in doc.slices if s.kind != "chart" and (len(s.content) > 24 or "](" in s.content)])
         return {"slice_id": ref, "kind": "section", "title": doc.title[:90], "tokens": extract.tokens(extract.open_focus(doc, ref) or "")} if ref else None
+    end = "." * (brief and names(query, doc.title))
     place = {s.id: i for i, s in enumerate(ranked)}
     fits, own = [], set(content_words(doc.title))
     for s in doc.slices:
@@ -393,8 +397,8 @@ def focus(query, doc, ranked, role=False, brief=False):
     if fits and not role:
         worth, s, rows = max(fits, key=lambda x: x[0])
         if rows and (ranked[0].kind == "table" or worth > 1.9):
-            ref = extract.focus_id([(s.id, rows)]) + "." * brief
-            return {"slice_id": ref, "kind": "table", "title": clip(s.title, brief), "tokens": extract.tokens(extract.open_focus(doc, ref))}
+            ref = extract.focus_id([(s.id, rows)]) + end
+            return {"slice_id": ref, "kind": "table", "title": "Matching rows" if brief else clip(s.title), "tokens": extract.tokens(extract.open_focus(doc, ref))}
     units = windows(doc, SENTENCE if brief else WINDOW)
     if not units:
         return None
@@ -449,8 +453,8 @@ def focus(query, doc, ranked, role=False, brief=False):
         used += n
         told.append(words)
         seen |= has[i]
-    ref, first = extract.focus_id(list(picks.items())) + "." * brief, next(s for s in doc.slices if s.id == next(iter(picks)))
-    return {"slice_id": ref, "kind": "section", "title": clip(first.title.split(': ')[0].split(' > ')[-1], brief and first.kind == "table"), "tokens": extract.tokens(extract.open_focus(doc, ref))}
+    ref, first = extract.focus_id(list(picks.items())) + end, next(s for s in doc.slices if s.id == next(iter(picks)))
+    return {"slice_id": ref, "kind": "section", "title": clip(first.title.split(': ')[0].split(' > ')[-1]), "tokens": extract.tokens(extract.open_focus(doc, ref))}
 
 
 # ---------- web search ----------

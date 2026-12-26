@@ -81,7 +81,7 @@ async def sec(fetcher, query):
             largest = max(files, key=files.get, default=main)
             main = largest if files.get(largest, 0) > 2 * files.get(main, 0) else main
         out.append({"url": f"{folder}/{main}", "title": f"{subs['name']} {form} {report}",
-                    "date": filed, "trust": 0.99, "why": f"The filing itself.", "text": query, "primary": 2, "alone": sure})
+                    "date": filed, "trust": 0.99, "why": f"The filing.", "text": query, "primary": 2, "alone": sure})
     return out
 
 
@@ -98,7 +98,7 @@ async def recent_opinion(fetcher, query, vol):
             sides = [parties(x) for x in c["name"].split(" v. ")]
             if str((c.get("citation") or {}).get("volume")) == vol and all(x & asked for x in sides) and re.fullmatch(r"[\w-]{3,12}", c.get("docket_number") or ""):
                 return [{"url": f"https://www.law.cornell.edu/supremecourt/text/{c['docket_number']}", "title": f"{c['name']}, No. {c['docket_number']}", "date": None, "trust": 0.95,
-                         "why": "The opinion itself.", "text": query, "primary": 2}]
+                         "why": "The opinion.", "text": query, "primary": 2}]
     return []
 
 
@@ -115,7 +115,7 @@ async def case_law(fetcher, query):
             if any(x["cite"].split()[-1] == page and x["cite"].startswith(vol) for x in c["citations"]):
                 out.append({"url": f"https://static.case.law/{slug}/{vol}/html/{c['file_name']}.html", "title": f"{c['name_abbreviation']}, {vol} {rep} {page}",
                             "date": c["decision_date"] if len(c["decision_date"]) == 10 else None, "trust": 0.97,
-                            "why": "The opinion itself.", "text": query, "primary": 2})
+                            "why": "The opinion.", "text": query, "primary": 2})
     return out
 
 
@@ -282,8 +282,8 @@ def stem(w):
 
 async def standards(fetcher, query):
     """Standards by number, and IANA registries by name."""
-    out = [(f"https://www.rfc-editor.org/rfc/rfc{int(n)}.html", f"RFC {int(n)}", "The standard itself.") for n in re.findall(r"\bRFC[ -]?(\d{1,5})\b", query)]
-    out += [(f"https://peps.python.org/pep-{int(n):04d}/", f"PEP {int(n)}", "The proposal itself.") for n in re.findall(r"\bPEP[ -]?(\d{1,4})\b", query)]
+    out = [(f"https://www.rfc-editor.org/rfc/rfc{int(n)}.html", f"RFC {int(n)}", "The standard.") for n in re.findall(r"\bRFC[ -]?(\d{1,5})\b", query)]
+    out += [(f"https://peps.python.org/pep-{int(n):04d}/", f"PEP {int(n)}", "The proposal.") for n in re.findall(r"\bPEP[ -]?(\d{1,4})\b", query)]
     guess = not out
     if not out and re.search(r"\bPython\b", query) and re.search(r"\bproposal|\bPEPs?\b|\baccepted\b", query):
         index = await load(fetcher, "https://peps.python.org/api/peps.json") or {}
@@ -293,7 +293,7 @@ async def standards(fetcher, query):
         best, second = [*sorted(titles, key=fit, reverse=True), None, None][:2]
         if best and len(titles[best] & set(rare)) > 1:
             guess = not titles[best] <= set(rare) and bool(second) and fit(best) < 1.4 * fit(second)  # sure when the query has the whole title, or no other title is close
-            out.append((f"https://peps.python.org/pep-{int(best):04d}/", f"PEP {best}: {index[best]['title']}", "The proposal itself."))
+            out.append((f"https://peps.python.org/pep-{int(best):04d}/", f"PEP {best}: {index[best]['title']}", "The proposal."))
     if re.search(r"\bIANA\b", query):
         page = await fetcher.get("https://www.iana.org/protocols", render=False)
         asked, best = " ".join(stem(w) for w in words(query)), (0, 0, 0)
@@ -305,7 +305,7 @@ async def standards(fetcher, query):
                 both = len(set(title) & set(asked.split()))
                 fit = (both, f" {' '.join(title)} registr" in asked, both / len(title)) if title else (0, 0, 0)
                 if fit > best and fit[2] >= 0.6 and both > 1:
-                    best, hit = fit, (f"https://www.iana.org/assignments/{slug}/{slug}.xhtml", name, "The registry itself.")
+                    best, hit = fit, (f"https://www.iana.org/assignments/{slug}/{slug}.xhtml", name, "The registry.")
         guess = best[2] < 0.75
         out += [hit] if best[0] else []
     return [{"url": u, "title": t, "date": None, "trust": 0.99, "why": why, "text": query, "primary": 2 - 0.1 * i, "alone": not guess} for i, (u, t, why) in enumerate(dict.fromkeys(out))][:3]

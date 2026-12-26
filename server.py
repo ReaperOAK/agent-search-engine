@@ -142,7 +142,7 @@ async def do_open(body):
     doc = await load(text_field(body, "url"), body.get("account"))
     wanted = text_field(body, "slice_id")
     s = next((s for s in doc.slices if s.id == wanted), None)
-    if not s and "~" in wanted and (text := extract.open_focus(doc, wanted)):
+    if not s and "~" in wanted and (text := await asyncio.to_thread(extract.open_focus, doc, wanted)):
         kind = "table" if wanted.startswith("t") else "section"
         return {"slice_id": wanted, "kind": kind, "content": text, "date": doc.date, "warnings": doc.warnings}
     if not s:
