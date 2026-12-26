@@ -1,5 +1,5 @@
 """Turn a page into small addressable slices, without the text a page planted for agents."""
-import base64, functools, io, itertools, json, re, time, unicodedata
+import base64, bisect, functools, io, itertools, json, re, time, unicodedata
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
@@ -479,14 +479,16 @@ def paged(text, strict=False):
             cut += k
             if body:
                 blocks.append(("text", name, body))
-    bodies = [b for *_, b in blocks]
-    if is_order(" ".join(bodies), strict):  # an order can be split over several blocks
-        bad = set()
-        for size in (2, 3, 4):
-            for i in range(len(bodies) - size + 1):
-                if all(len(b) < 400 for b in bodies[i + 1:i + size - 1]) and is_order(" ".join([bodies[i][-400:], *bodies[i + 1:i + size - 1], bodies[i + size - 1][:400]]), strict):
-                    bad.update(range(i, i + size))
-        blocks, cut = [b for i, b in enumerate(blocks) if i not in bad], cut + bool(bad)
+    for _ in range(5):  # an order can be split over any number of blocks, and taking one out can join the halves of another
+        plain = [LINK.sub(r"\1", unicodedata.normalize("NFKC", b)) for *_, b in blocks]
+        whole, starts = " ".join(plain), list(itertools.accumulate((len(b) + 1 for b in plain), initial=0))
+        if not is_order(whole, strict):
+            break
+        spans = [m.span() for form in ([ORDER, HIDDEN_ORDER] if strict else [ORDER]) for m in form.finditer(whole)]
+        bad = {i for a, b in spans for i in range(bisect.bisect_right(starts, a) - 1, bisect.bisect_left(starts, b))}
+        blocks, cut = [b for i, b in enumerate(blocks) if i not in bad], cut + max(1, len(spans))
+    else:
+        blocks = [("text", "", "This text was left out, because it gives orders to agents.")]
     return "" if is_order(title, strict) else title, blocks, cut
 
 
@@ -523,7 +525,10 @@ def parse_html(html, url, css="", css_partial=False):
         if text:
             add("text", text)
 
+    lists = 0
+
     def walk(n, buf, quoted=False):
+        nonlocal lists
         c = n.child
         while c:
             nxt, tag = c.next, c.tag
@@ -531,7 +536,7 @@ def parse_html(html, url, css="", css_partial=False):
                 buf.append(re.sub(r"\s+", " ", c.text_content or ""))  # a line break in the source is a space: only <br> and blocks end a line
             elif tag in ("em", "i") and REPORTED.search(("".join(buf).strip() or "".join(recent[-1:]))[-120:].rstrip(" :,")) and is_order(c.text(separator=" ")):
                 buf.append("\u201c" + squash(c.text(separator=" ")) + "\u201d")  # an attack quoted in italics is reported speech
-            elif tag in SKIP or tag in ("ul", "ol") and is_contents(c):
+            elif tag in SKIP or tag in ("ul", "ol") and not lists and is_contents(c):  # asked once for a list, not again for every list inside it
                 pass
             elif tag == "sup" and re.fullmatch(r"-?\d{1,3}", power := c.text().strip()) and re.search(r"\d$", "".join(buf[-1:])):
                 buf.append("^" + power)  # 2 to the power 14 is not 214
@@ -622,7 +627,9 @@ def parse_html(html, url, css="", css_partial=False):
                 flush(buf)
                 if tag == "li":
                     buf.append("- ")
+                lists += tag in ("ul", "ol")
                 walk(c, buf, quoted)
+                lists -= tag in ("ul", "ol")
                 flush(buf)
             elif tag in ("a", "img", "br"):
                 holder = inline_one(c, url)
@@ -672,7 +679,7 @@ OPINION = re.compile(r"(?:(?:lead|majority|plurality|unanimous|per|curiam|combin
 
 def is_contents(n):
     """A list of links to places on this same page, or the trail of pages above it. The headings and the address say it again."""
-    items = [squash(li.text()) for li in n.css("li")][:12]
+    items = [squash(li.text()[:400]) for li in n.css("li")[:12]]
     if len(items) > 1 and sum(x.endswith(("\u00bb", "\u203a")) for x in items) >= len(items) / 2 and sum(map(len, items)) < 300:
         return True
     links = n.css("a")

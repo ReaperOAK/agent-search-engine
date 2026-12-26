@@ -16,7 +16,7 @@ ALLOW_PRIVATE = os.environ.get("ALLOW_PRIVATE") == "1"  # local tests only
 
 
 KEPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache", "pages")
-KEEP = 43200  # seconds
+KEEP, ROOM, LARGEST = 43200, 40, 20_000_000  # seconds, files, bytes a file
 
 
 def kept(url):
@@ -32,13 +32,31 @@ def kept(url):
     return None
 
 
+def may_keep(url, page):
+    """Only what anyone can get: an address with a query or a name in it may carry somebody's key."""
+    plain = all(not (p := urlsplit(u)).query and "@" not in p.netloc for u in (url, page.url))
+    control = page.headers.get("cache-control", "").lower()
+    return plain and page.status == 200 and len(page.body) <= LARGEST and not re.search(r"private|no-store|no-cache", control) and "authorization" not in page.headers.get("vary", "").lower()
+
+
 def keep(url, page):
-    # shortcut: old files are never deleted, clear .cache when the disk fills up
-    os.makedirs(KEPT, exist_ok=True)
-    path = os.path.join(KEPT, hashlib.sha256(url.encode()).hexdigest())
-    with open(f"{path}.{os.getpid()}", "wb") as f:
-        f.write(json.dumps({"url": page.url, "ctype": page.ctype}).encode() + b"\n" + page.body)
-    os.replace(f.name, path)
+    """Best effort: a full disk must not cost us the page."""
+    name = os.path.join(KEPT, f"{hashlib.sha256(url.encode()).hexdigest()}")
+    temp = f"{name}.{os.getpid()}.{time.time_ns()}"
+    try:
+        os.makedirs(KEPT, mode=0o700, exist_ok=True)
+        with open(temp, "wb") as f:
+            f.write(json.dumps({"url": page.url, "ctype": page.ctype}).encode() + b"\n" + page.body)
+        os.replace(temp, name)
+        files = sorted(((os.path.getmtime(x.path), x.path) for x in os.scandir(KEPT)), reverse=True)
+        for i, (when, path) in enumerate(files):
+            if i >= ROOM or time.time() - when > KEEP:
+                os.remove(path)
+    except OSError:
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
 
 
 class Blocked(Exception):
@@ -209,7 +227,7 @@ class Fetcher:
                 page = plain if plain and not self.needs_browser(plain) else await self._get(url, account, render)
                 if page.status >= 500:
                     return page
-                if page is not plain and account is None and page.status == 200 and (listing or page.is_pdf) and len(page.body) < MAX_BYTES and "no-store" not in page.headers.get("cache-control", ""):
+                if page is not plain and account is None and (listing or page.is_pdf) and may_keep(url, page):
                     await asyncio.to_thread(keep, url, page)
                 if len(self.cache) > 150:
                     self.cache.pop(next(iter(self.cache)))
