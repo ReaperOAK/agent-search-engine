@@ -4,9 +4,9 @@ We are three people: team **DHAKKANS**. Our engine is called **Tiffin**, because
 
 | Role | Person | Engine work | Hand-in work | TODO |
 | --- | --- | --- | --- | --- |
-| A: Lead | Owais Ahmed Khan, @ReaperOAK | Page search and ranking, roles, logins, speed | Benchmark runs, final run, repo made public | [A-lead.md](todo/A-lead.md) |
-| B: Extraction | Rahul Singh, @InMostCalmness-Rahul | Slices, tables, PDFs, charts, injection safety | Demo video | [B-extraction.md](todo/B-extraction.md) |
-| C: Sources | Sonia Rawat, @Sonia-Rawat | Slice order, direct sources, freshness, multi-step questions | Produck, write-up, diagram | [C-sources-handin.md](todo/C-sources-handin.md) |
+| A: Lead | Owais Ahmed Khan, @ReaperOAK | Search, ranking, best passages, roles, logins, speed | Benchmark runs, final run, repo made public | [A-lead.md](todo/A-lead.md) |
+| B: Extraction | Rahul Singh, @InMostCalmness-Rahul | Injection safety, tables, charts, PDFs | Demo video | [B-extraction.md](todo/B-extraction.md) |
+| C: Sources | Sonia Rawat, @Sonia-Rawat | Direct sources, dates | Produck, write-up, diagram | [C-sources-handin.md](todo/C-sources-handin.md) |
 
 ## Your first 15 minutes
 
@@ -21,7 +21,7 @@ We are three people: team **DHAKKANS**. Our engine is called **Tiffin**, because
 ## Working rules
 
 - Work on a branch named for your role, such as `b/pdf-tables`. Open a small pull request. A merges.
-- Stay in your own files. `find.py` is shared: C has the part above `# web search`, A has the rest.
+- Stay in your own files. The table in [ARCHITECTURE.md](ARCHITECTURE.md) says who owns what.
 - Write the failing test first, in `tests/`. Fix the general problem, not the one page.
 - Tick your own TODO file in the same pull request as the work.
 - Commit at least once an hour, so the history shows how we built it.

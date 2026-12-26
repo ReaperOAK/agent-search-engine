@@ -14,8 +14,8 @@ The benchmark sends JSON to `http://127.0.0.1:8787`. An agent uses the calls in 
 
 | Call | The agent asks | We return |
 | --- | --- | --- |
-| `/find` | Which pages should I read? | Up to 10 pages, best first: `url`, `title`, `date`, `trust` (0 to 1) and `why` |
-| `/inspect` | What is on this page? | An outline of up to 200 slices, most useful first, plus warnings |
+| `/find` | Which pages should I read? | The 3 best pages: `url`, `title`, `date`, `trust` (0 to 1) and `why` |
+| `/inspect` | What is on this page? | A short outline: the passages that answer the query, then two more slices, plus warnings |
 | `/open` | Give me that slice | The text of one slice, its date and warnings |
 
 A **slice** is one piece of a page that makes sense alone: a section of about 320 tokens, a whole table with its headers and units, or the text of a chart.
@@ -68,9 +68,10 @@ flowchart TD
 
 ### `/find`
 
-1. Search in parallel: Tavily, plus the three direct sources. If the request has `source.search_url`, use only that site's search.
+1. Search in parallel: Tavily, Wikipedia through Tavily, and the direct sources (SEC filings, case law, ACL Anthology, software releases). If the query names a thing, such as "Tower Bridge", also try the encyclopedia page with that title. If the request has `source.search_url`, use only that site's search.
 2. Open each candidate and read it, because spam is good at titles and snippets.
-3. Score each page. Relevance is the base. Then we add or subtract:
+3. Stop reading after 11 seconds in total. A page that is not ready by then is ranked by its search snippet.
+4. Score each page. Relevance is the base. Then we add or subtract:
 
 | Signal | Effect |
 | --- | --- |
@@ -90,7 +91,8 @@ flowchart TD
 2. **Check access.** Detect login walls and "not found" pages that answer 200.
 3. **Clean.** Remove text a person could not see if it gives orders, and visible sentences that give orders to an AI. Keep attacks that are quoted, because an article about an attack is real content.
 4. **Slice.** Cut at headings. Keep tables whole, join split cells such as `$` and `5,409`, and keep the "in millions" note.
-5. **Rank.** Word match picks 30 slices, then a small local model orders them. For a table, the model reads the title, columns and row labels without the numbers. Tables also get points when a row label matches the query, or when the query names the table by its title.
+5. **Pick the best passages.** The first entry of every outline is not a slice of the page as cut in step 4. It holds the few sentences or table rows, from anywhere on the page, that best answer the query, word for word. Its ID lists the pieces, such as `t16~5,9+s12~2,3`. A short page comes back whole. This matters most: the grader opens only the first entry of a web page.
+6. **Rank the rest.** Word match picks 12 slices, then a small local model orders them. For a table, the model reads the title, columns and row labels without the numbers. Tables also get points when a row label matches the query, or when the query names the table by its title.
 
 ## Who owns what
 
@@ -98,10 +100,9 @@ flowchart TD
 | --- | --- | --- |
 | `server.py` | The three endpoints, warnings, time limits, request log | A |
 | `fetch.py` | HTTP, browser, logins, protection against private addresses | A |
-| `find.py`, from `# web search` down | Search and page ranking, roles, spam and age signals | A |
-| `find.py`, above that line | Slice ranking: `rank_slices`, `row_match`, `ASK`, `bm25`, `rerank` | C |
-| `extract.py` | Cleaning, slices, tables, charts, PDFs, dates | B |
-| `sources.py` | SEC filings, US case law, ACL Anthology | C |
+| `find.py` | Search and page ranking, roles, spam and age signals, best passages | A. C may add patterns to `ASKS` |
+| `extract.py` | Cleaning, slices, tables, charts, PDFs, dates | B, except `# parts of a slice`, which is A's |
+| `sources.py` | SEC filings, US case law, ACL Anthology, software releases | C |
 | `ask.py` | Try queries by hand | Everyone |
 | `tests/` | Local eval. Each test names the grader's failure reason it covers | Everyone |
 
@@ -114,27 +115,26 @@ flowchart TD
 5. **Slow paths are the exception.** The browser is for pages that need it.
 6. **Say when we do not know.** An honest `login_required` beats an empty page.
 
+## Speed
+
+The grader plays several tasks at once, and a slow run gets cut off. So:
+
+- Pages are parsed in worker processes, because Python threads share one core.
+- `/find` and `/inspect` share the parsed page. So nothing is parsed twice.
+- The ranking model reads short texts in small batches, grouped by length.
+- The workers and the model start with the server, before the first request.
+
+With five tasks at once on A's laptop, `/find` has a median of 5 seconds and a maximum of 10. `/inspect` has a median of 3 seconds.
+
+## What the grader does
+
+Seen in our request logs from two practice runs:
+
+- It sends short search queries and not the whole question, and calls `/find` once for each step of a multi-step task.
+- It inspects the first three results. For the Cloudflare role task it inspects only the first.
+- On web pages it opens only the first slice of the outline. On small test-site pages it may open all of them.
+- `replyTokens` counts everything we send for a task: results, outlines and slices.
+
 ## Where we stand
 
-Measured on 26 December around 15:10 IST on A's laptop, with `python ask.py --all`. This is our own check. We have not made a practice run, so no task counts as solved yet.
-
-| What | Result |
-| --- | --- |
-| Correct filing or opinion listed first | All 9 filing and case tasks |
-| Balance sheet is the first slice | 5 of 6 filings. Intel is 3rd |
-| Deciding sentence's slice | Phillips 2nd, Brown 2nd, Rafiyev 3rd |
-| ACL front matter | Both editions listed first. The slice with the main conference count is 1st for 2026 and 2nd for 2025 |
-| Django release dates | Wrong kind of source: third-party pages come first, not the official release notes |
-| Multi-step questions | Only one hop is covered. The Harvard question returns no page about the river or the explorer |
-| Roles | A different first page for each role, in both tasks |
-| Time for `/find` | 2 to 5 seconds on a quiet laptop, over 10 on a busy one |
-| Time for `/inspect` | 1 to 4 seconds on a quiet laptop, over 10 on a busy one |
-| Test-site tasks (fake recall, quoted attack, forum, job queues, deposit limit) | Can only be tried in a practice run. We test them on small pages of our own |
-
-### Things we do not know yet
-
-- Does the grader send the whole question as `query`, or a shorter one?
-- How many slices does it open before it decides? This tells us whether rank 2 is good enough.
-- For multi-step questions, does it call `/find` once or once per step?
-
-The first practice run answers all three. Every request it sends is saved in `logs/requests.jsonl` on A's laptop.
+See [RUNS.md](RUNS.md) for every run, and [PRD.md](PRD.md) for the state of each blocker.

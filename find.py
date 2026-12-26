@@ -147,6 +147,7 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
 ]]
 BACK = re.compile(r"^(?:.* > )?(?:references?|notes?|citations?|sources?|bibliography|external links|further reading|see also|footnotes?|head matter|navigation|web resources|related\b.*)(?::|$)", re.I)
 WINDOW, FOCUS = 80, 420  # tokens
+WEAK = float(os.environ.get("WEAK", 0.3))  # a passage that scores under this share of the best one is left out
 
 
 def content_words(t):
@@ -224,6 +225,15 @@ def likely(query, doc, units):
     return [0.5 * x / peak + 0.5 * sum(bool(a.search(t)) for a in asks) - 0.5 * bool(BACK.search(s.title)) + 0.1 * (s.id in lead) for x, (s, _, _, t) in zip(lex, units)]
 
 
+def table_fit(query, doc):
+    """How well the best table row on the page fits the query."""
+    return max((rows_for(query, s, doc.title)[1] for s in doc.slices if s.kind == "table" and not BACK.search(s.title)), default=0)
+
+
+def digest(query, doc):
+    return best_windows(query, doc), table_fit(query, doc)
+
+
 def best_windows(query, doc, n=4):
     units = windows(doc)
     if not units:
@@ -261,7 +271,9 @@ def focus(query, doc, ranked, role=False):
     score = {i: r + base[i] for i, r in zip(top, sem)}
     order = sorted(top, key=lambda i: -score[i])
     must = [next((i for i in order if a.search(units[i][3])), None) for a in asks]  # one passage for each thing asked
-    order = list(dict.fromkeys([*sorted({i for i in must if i is not None}, key=lambda i: -score[i]), *order]))
+    must = {i for i in must if i is not None}
+    good = max(score.values()) * WEAK
+    order = [*sorted(must, key=lambda i: -score[i]), *(i for i in order if i not in must and score[i] >= good)]
     picks, used = {}, 0
     for i in order:
         s, run, *_ = units[i]
@@ -312,6 +324,9 @@ PERSON = re.compile(r"\b(?:who|whom|person|namesake|architect|engineer|designer|
 LIFE = re.compile(r"\bbirth|\bborn\b|\bbiograph|\bdied\b|\bdeath\b", re.I)
 
 
+LIVED = re.compile(r"\| Born \||\(born\b|\((?:[^()]{0,60}\W)?(?:\d{1,2} [A-Z][a-z]+|[A-Z][a-z]+ \d{1,2},) \d{4}\s*[\u2013-]|\((?:c\. ?)?1\d{3}\s*[\u2013-]\s*[12]\d{3}\)")
+
+
 def people_in(hint, query):
     """Names a search summary gives for someone the query only describes. They steer the search and are never shown as an answer."""
     known, out = query.lower(), []
@@ -328,8 +343,8 @@ def titles_in(query):
     out = []
     for m in re.finditer(r"\b(?:\d{4} )?[A-Z][\w'\u2019-]*\.?(?: (?:(?:of|the|and) )?[A-Z][\w'\u2019-]*\.?)+", query):
         words = m[0].split()
-        out += [(m[0], True), (" ".join(words[:-1]), False)] if len(words) > 2 else [(m[0], True)]
-    return dict(reversed(out[:4]))  # True for a whole name, False for one cut short
+        out += [(m[0], ""), (" ".join(words[:-1]), m[0])] if len(words) > 2 else [(m[0], "")]
+    return dict(reversed(out[:4]))  # a name cut short comes with the whole one, which wins if it has a page
 
 
 # ---------- search on a benchmark test site ----------
@@ -433,6 +448,7 @@ def role_terms(role):
 
 
 RESULTS = 3  # the agent pays for every result it reads
+TABULAR = re.compile(r"\b(?:tables?|rows?|rank(?:ings?|ed)?|standings|census|registry)\b", re.I)  # one matching row settles these, so fewer pages do
 PATIENCE = 11  # seconds for searching and reading; ranking comes on top
 
 
@@ -458,6 +474,7 @@ async def gather_web(fetcher, query, role, hint, days):
     jobs = [tavily(fetcher.client, f"{query} {hint}".strip(), days),
             tavily(fetcher.client, query, days) if role else tavily(fetcher.client, query, days, 5, (WIKI,), "basic")]
     jobs += [c(fetcher, query) for c in sources.CONNECTORS]
+    jobs += [tavily(fetcher.client, f"{query} {hint}".strip(), days, 5, (domain,), "basic") for domain in sources.homes(query)]
     got = [[] if isinstance(b, BaseException) else b for b in await asyncio.gather(*(asyncio.wait_for(j, 12) for j in jobs), return_exceptions=True)]
     found, summary = {}, " ".join(r.get("hint", "") for r in got[0][:1])
     wiki = [r for r in got[1] if role or re.search(r"/wiki/[^:?]+$", r["url"])][:3]
@@ -469,8 +486,9 @@ async def gather_web(fetcher, query, role, hint, days):
             url = f"https://{WIKI}/wiki/{quote(name.replace(' ', '_'))}"
             found.setdefault(url, {"url": url, "title": name, "date": None, "text": name, "base": 0.6})["person"] = name
     if not role and not any(r.get("primary") for r in found.values()):
+        address = lambda name: f"https://{WIKI}/wiki/{quote(name.replace(' ', '_'))}"
         for name, whole in titles_in(query).items():
-            url = f"https://{WIKI}/wiki/{quote(name.replace(' ', '_'))}"
+            url, whole = address(name), whole and address(whole)
             if url in found:
                 found[url]["titled"] = whole
             else:
@@ -522,10 +540,12 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if r.get("person") and not r.get("moved") and (m := same_name(doc, query)):
             r.update(url=m[1], moved=True)
             return await enrich(r)
+        if r.get("person") and not LIVED.search(doc.text[:25000]):  # a river or a bridge can carry a person's name
+            del r["person"]
         r["date"] = doc.date or r["date"]
         r["title"] = doc.title or r["title"]
         r["body"] = doc.text[:60000]
-        r["best"] = await asyncio.to_thread(best_windows, full, doc)
+        r["best"], r["fit"] = await work(digest, full, doc)
     jobs = {asyncio.ensure_future(enrich(r)): r for r in found}
     if jobs:
         _, late = await asyncio.wait(jobs, timeout=max(3, PATIENCE - (time.monotonic() - started)))
@@ -536,12 +556,14 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     if days:
         floor = date.fromordinal(date.today().toordinal() - days).isoformat()
         found = [r for r in found if not r["date"] or r["date"] >= floor]
+    alive = {r["url"] for r in found if r.get("status") == 200}
     same = {}
     for r in found:  # one page can have several addresses
         first = same.setdefault(re.sub(r"^https?://(?:www\.)?|#.*|/$", "", r.get("final") or r["url"]).lower(), r)
-        for mark in ("person", "titled"):
-            if r.get(mark):
-                first[mark] = r[mark]
+        if r.get("person"):
+            first["person"] = r["person"]
+        if "titled" in r:
+            first["exact"] = first.get("exact") or r["titled"] not in alive
     found = list(same.values())
     if not found:
         return []
@@ -561,16 +583,19 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if OFFICIAL.search(host):
             s, trust = s + 0.15, trust + 0.3
             why.append("official source")
-        if owns(host, query):
+        if any(host == d or host.endswith("." + d) for d in sources.homes(query)):
+            s, trust = s + 0.5, trust + 0.4
+            why.append("published by the source itself")
+        elif owns(host, query):
             s, trust = s + 0.4, trust + 0.15
             why.append("address matches a name in the query")
         elif host == WIKI:
             s, trust = s + 0.2, trust + 0.25
             why.append("reference work")
-        if r.get("titled") and not LIFE.search(query):
+        if r.get("exact") and not LIFE.search(query):
             s += 0.35
-        if r.get("person"):
-            s += 0.9 if LIFE.search(query) else 0.3
+        if r.get("person"):  # the person's own page answers a question about a life; other questions are about the thing
+            s += 1.5 if LIFE.search(query) else 0
             why.append(f"about {r['person']}")
         if JUNK_HOSTS.search(host):
             s, trust = s - 0.6, 0.2
@@ -608,4 +633,4 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     found.sort(key=lambda r: -r["score"])
     if found[0]["first_hand"]:  # lists that copy each other would outvote the one page that measured
         found = [r for r in found if not r.get("copied")]
-    return [{k: r[k] for k in ("url", "title", "date", "trust", "why")} | {"title": extract.scrub(r["title"])[0][:90] or r["url"]} for r in found[:RESULTS]]
+    return [{k: r[k] for k in ("url", "title", "date", "trust", "why")} | {"title": extract.scrub(r["title"])[0][:90] or r["url"]} for r in found[:RESULTS - (not role and not site and bool(TABULAR.search(query)) and found[0].get("fit", 0) > 1.2)]]

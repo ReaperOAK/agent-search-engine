@@ -13,6 +13,7 @@ import extract
 import fetch
 import find as finder
 import server
+import sources
 
 LONG = "<p>" + "The pump manual covers priming, seals and the pressure switch in detail. " * 12 + "</p>"
 PAGES = {
@@ -434,10 +435,34 @@ def test_a_plain_word_is_not_the_name_of_a_site():
     assert not finder.owns("www.history.com", "Tower Bridge opening year history")
 
 
+class Saved:
+    """A fetcher that serves saved pages, so these tests need no network."""
+
+    def __init__(self, pages):
+        self.pages = pages
+
+    async def get(self, url, account=None, render=True):
+        body = self.pages.get(url)
+        return fetch.Page(url, 200 if body else 404, "text/html", (body or "").encode())
+
+
+def test_standards_by_number_and_registry_by_name():
+    index = '<a href="/assignments/tls-parameters#x">TLS Cipher Suites</a><a href="/assignments/dns-params#c">Domain Name System (DNS) Resource Record Types</a>'
+    ask = lambda q: [r["url"] for r in asyncio.run(sources.standards(Saved({"https://www.iana.org/protocols": index}), q))]
+    assert ask("RFC 7231 safe methods") == ["https://www.rfc-editor.org/rfc/rfc7231.html"]
+    assert ask("PEP 8 line length") == ["https://peps.python.org/pep-0008/"]
+    assert ask("IANA DNS resource record types registry CAA") == ["https://www.iana.org/assignments/dns-params/dns-params.xhtml"]
+    assert ask("IANA time zones") == [] and ask("pump manual") == []
+
+
+def test_official_homes_are_matched_by_name_and_not_by_a_plain_word():
+    assert sources.homes("Kubernetes pod limits") == ["kubernetes.io"] and sources.homes("how to react to a recall") == []
+
+
 def test_titles_named_in_a_query():
     assert "Tower Bridge" in finder.titles_in("Tower Bridge London opening year history")
     assert "2014 FIFA World Cup" in finder.titles_in("2014 FIFA World Cup final standings all rounds")
-    assert finder.titles_in("Tower Bridge Road history") == {"Tower Bridge Road": True, "Tower Bridge": False}
+    assert finder.titles_in("Tower Bridge Road history") == {"Tower Bridge Road": "", "Tower Bridge": "Tower Bridge Road"}
     assert finder.titles_in("what is a pump") == {}
 
 

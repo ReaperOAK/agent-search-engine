@@ -20,7 +20,7 @@ from find import OLD, find, focus, rank_slices, read, role_terms, warm_up
 LOG = os.path.join(HERE, "logs", "requests.jsonl")
 docs = {}
 asked_as = {}  # URL to the role it was found for: /inspect does not say who is asking
-OUTLINE = 2  # besides the best passages; the agent pays for every line it reads
+OUTLINE = 1  # besides the best passages; the agent pays for every line it reads
 SMALL = 2000  # tokens; a page this small is listed whole
 
 

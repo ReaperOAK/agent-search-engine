@@ -178,4 +178,39 @@ async def releases(fetcher, query):
     return out
 
 
-CONNECTORS = (sec, case_law, anthology, releases)
+def stem(w):
+    return re.sub(r"(?:ies|es|s|y)$", "", w)
+
+
+async def standards(fetcher, query):
+    """Standards by number, and IANA registries by name."""
+    out = [(f"https://www.rfc-editor.org/rfc/rfc{int(n)}.html", f"RFC {int(n)}", "The standard itself, from the RFC Editor.") for n in re.findall(r"\bRFC[ -]?(\d{1,5})\b", query)]
+    out += [(f"https://peps.python.org/pep-{int(n):04d}/", f"PEP {int(n)}", "The proposal itself, from python.org.") for n in re.findall(r"\bPEP[ -]?(\d{1,4})\b", query)]
+    if re.search(r"\bIANA\b", query):
+        page = await fetcher.get("https://www.iana.org/protocols", render=False)
+        want, best = {stem(w) for w in words(query)}, (0, 0)
+        for path, name in re.findall(r'<a href="(/assignments/[^"#]+)[^"]*">([^<]+)</a>', page.text) if page.status == 200 else []:
+            short = re.sub(r"(?:[A-Z][\w-]* )+\(([A-Z][\w/-]*)\)", r"\1", name)  # "Hypertext Transfer Protocol (HTTP)" is asked for as HTTP
+            title = {stem(w) for w in words(short)} - {"registr", "the", "of", "for", "and"}
+            fit = (len(title & want) / len(title), len(title & want)) if title else (0, 0)
+            if fit > best and fit[0] >= 0.75 and fit[1] > 1:
+                best, hit = fit, (f"https://www.iana.org{path}/{path.split('/')[2]}.xhtml", name, "The registry itself, from IANA.")
+        out += [hit] if best[1] else []
+    return [{"url": u, "title": t, "date": None, "trust": 0.99, "why": why, "text": query, "primary": 2 - 0.1 * i} for i, (u, t, why) in enumerate(dict.fromkeys(out))][:3]
+
+
+CONNECTORS = (sec, case_law, anthology, releases, standards)
+
+# Where well-known products, projects and institutions publish. A name in an address proves nothing; this list does.
+HOMES = [(re.compile(rf"\b(?:{names})\b"), domain) for names, domain in [
+    ("AWS|Amazon Web Services", "aws.amazon.com"), ("Google Cloud|GCP|Cloud Run|BigQuery", "cloud.google.com"), ("Azure", "learn.microsoft.com"), ("Cloudflare", "cloudflare.com"),
+    ("Vercel", "vercel.com"), ("Netlify", "netlify.com"), ("Fly\\.io", "fly.io"), ("Stripe", "stripe.com"), ("Docker", "docs.docker.com"), ("Kubernetes", "kubernetes.io"),
+    ("GitHub", "docs.github.com"), ("GitLab", "docs.gitlab.com"), ("PostgreSQL|Postgres", "postgresql.org"), ("MySQL", "dev.mysql.com"), ("SQLite", "sqlite.org"), ("Redis", "redis.io"),
+    ("MongoDB", "mongodb.com"), ("Django", "djangoproject.com"), ("Node\\.js", "nodejs.org"), ("React", "react.dev"), ("Rust", "rust-lang.org"), ("Go blog|Golang", "go.dev"),
+    ("PEP|[Pp]ython (?:[Ee]nhancement )?[Pp]roposal", "peps.python.org"), ("RFC", "rfc-editor.org"), ("IANA", "iana.org"), ("W3C", "w3.org"), ("Unicode", "unicode.org"),
+    ("Nobel", "nobelprize.org"), ("NASA", "nasa.gov"), ("Olympics?|Olympic Games", "olympics.com"), ("UNESCO", "unesco.org"), ("World Health Organization|WHO", "who.int"), ("World Bank", "worldbank.org"),
+]]
+
+
+def homes(query):
+    return [domain for names, domain in HOMES if names.search(query)][:2]
