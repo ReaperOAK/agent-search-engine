@@ -17,6 +17,7 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 | 3 | 26 Dec, 17:20 | c91d960 | 33 of 40 | 1,221 | Worker processes, shorter replies, the subject's own article first, no copied lists | 7 failed: 3 `same_results`, 2 `too_much_text`, 1 `missing_fact`, 1 `wrong_source` |
 | 4 | 26 Dec, 17:46 | 11c8465 | 44 of 55 | 1,184 | The thing's page and the person's page lead different steps; Sonia's court opinion ranking | 11 failed: 10 `missing_fact`, 1 `wrong_source` |
 | 5 | 26 Dec, 18:10 | 0a0f2ec | 48 of 55 | 1,312 | Laureates, Python proposals and official sites found directly; reference pages first for role searches | 7 failed: 5 `missing_fact`, 2 `wrong_source` |
+| 6 | 26 Dec, 18:32 | 838de80 | 51 of 55 | 756 | Each page's own address, no copies next to the source, short fact boxes kept whole | 4 failed: 3 `missing_fact`, 1 `wrong_source` |
 
 ## What we learned
 
@@ -33,5 +34,12 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 - We returned old or campaign addresses of a page. The grader did not seem to accept them, although the text was right. We now return the address the page gives for itself.
 - We listed third-party copies next to an official source. Both `wrong_source` tasks had this, and the similar task that passed did not. When the source itself is found, we now leave copies out. This also cut the local median from 1,502 to 941 tokens.
 - We cut short fact boxes in half and lost the year of a prize. Short boxes are now returned whole.
+
+**Run 6.** This run took 6.4 minutes because other work ran on the same laptop. Run nothing else during a run. The four failures and what we changed for run 7:
+
+- We cut the sentence that answered, such as the one that says you can bring your own key. More answer patterns now protect such sentences.
+- We never showed a small table with the memory each size needs. Small tables now come whole.
+- The bridge's own site took longer than our 5-second limit. A slow official page is now ranked by its search excerpt, and its download finishes in the background for the next call.
+- A page about another winner of the same prize stood next to the right one. It is now left out.
 
 After run 3 the organizers added 15 practice tasks, so later runs are out of 55. The new ones ask about RFCs, Python proposals, IANA registries, PostgreSQL, AWS Lambda, Google Cloud Run and Nobel laureates.

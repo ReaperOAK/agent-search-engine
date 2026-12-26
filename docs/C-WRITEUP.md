@@ -1,23 +1,44 @@
-# Agent Search Engine: One-Page Write-Up
+# Tiffin: a search engine for agents
 
-## Problem
+Team DHAKKANS: Owais Ahmed Khan, Rahul Singh, Sonia Rawat. Hack the Flame 2.0, Search for Agents.
 
-Agents receive whole pages, stale rules and noisy search results. The project turns a question into ranked source pages and small, addressable slices that can be opened and cited.
+## The problem
 
-## What We Built
+Search was built for people, who skim. An agent reads everything it is given. It pays for every token, believes the page, and follows text that was planted for it. Give it a 40,000-token filing and it gets slow, expensive and sometimes wrong.
 
-The engine provides `/find`, `/inspect` and `/open`. It has direct sources for SEC filings, court opinions, proceedings, software releases and internet standards. It ranks pages by role, freshness and first-hand evidence, and removes instructions planted for agents. The first slice of every page holds the few sentences or table rows that answer the query, word for word.
+## What we built
 
-## Surprising Findings
+Tiffin is a small local server with three calls. A tiffin is a packed lunch: you get the portion, not the kitchen.
 
-1. A page title or a quoted claim alone can be misleading; combining both views produced more stable ranking.
-2. General court-language signals outperform a case-specific rule.
-3. Wikipedia search is fast for named entities but can return list pages for descriptive or namesake queries.
+- **`/find`** returns at most three pages, each with a date, a trust score and a reason. It goes to the source itself when there is one: SEC filings, court opinions, conference proceedings, release notes, internet standards, the Nobel Foundation, or the maker's own site. A role such as "finance" or "security" changes which page comes first.
+- **`/inspect`** returns a short outline. The first entry holds the few sentences or table rows that answer the question. It also warns about logins, missing pages, replaced pages and planted instructions.
+- **`/open`** returns that piece word for word, with table headers and units kept.
 
-## Produck
+Tiffin never writes an answer. A small ranking model runs on the laptop's processor, page text never reaches a language model, and removed instructions are reported as a warning.
 
-Produck workflow setup and verified reuse: **placeholder pending manual setup**.
+## What surprised us
+
+1. **Finding the page was half the work.** In run 1 we solved 12 of 40 tasks, and 19 of the 28 failures were a missing fact. The answer was often on the page, but in our second or third piece, and the grader opened only the first. Putting the answering sentences first cut the median from 11,235 to 2,078 tokens in one run.
+2. **More sources can make a result worse.** Copies and retellings next to an official page appeared to cost us tasks. When we find the source itself, we now leave the copies out.
+3. **Speed decides correctness.** Seven tasks in run 2 failed because time ran out before they reached our server. Reading pages in worker processes cut the run from 7 minutes to 2.5.
+
+## How we used Produck
+
+_To be written from the real build trace. Nothing is claimed here until it has happened._
 
 ## Score
 
-Practice run 3: **33 of 40 solved**, median 1,221 tokens. Every run is in [RUNS.md](RUNS.md). Final benchmark score: **not claimed until the final run**.
+| Run | Solved | Median tokens |
+| --- | --- | --- |
+| 1 | 12 of 40 | 11,235 |
+| 2 | 21 of 40 | 2,078 |
+| 3 | 33 of 40 | 1,221 |
+| 4 | 44 of 55 | 1,184 |
+| 5 | 48 of 55 | 1,312 |
+| 6 | 51 of 55 | 756 |
+
+These are practice runs. The final score goes here after the final run. [RUNS.md](RUNS.md) lists what failed each time and why.
+
+## Known limits
+
+Results depend on web search and on the sources being reachable. A slow official site can still be missed. Court opinions come from the Caselaw Access Project, which may not hold recent ones.

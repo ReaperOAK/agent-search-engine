@@ -4,9 +4,9 @@ We are three people: team **DHAKKANS**. Our engine is called **Tiffin**, because
 
 | Role | Person | Engine work | Hand-in work | TODO |
 | --- | --- | --- | --- | --- |
-| A: Lead | Owais Ahmed Khan, @ReaperOAK | Search, ranking, best passages, roles, logins, speed | Benchmark runs, final run, repo made public | [A-lead.md](todo/A-lead.md) |
+| A: Lead | Owais Ahmed Khan, @ReaperOAK | Search, ranking, best passages, roles, logins, speed | Benchmark runs, final run, repo made public, Produck, write-up, diagram | [A-lead.md](todo/A-lead.md) |
 | B: Extraction | Rahul Singh, @InMostCalmness-Rahul | Injection safety, tables, charts, PDFs | Demo video | [B-extraction.md](todo/B-extraction.md) |
-| C: Sources | Sonia Rawat, @Sonia-Rawat | Direct sources, dates | Produck, write-up, diagram | [C-sources-handin.md](todo/C-sources-handin.md) |
+| C: Sources | Sonia Rawat, @Sonia-Rawat | Direct sources, dates | Review of the write-up. A does Produck, the write-up and the diagram | [C-sources-handin.md](todo/C-sources-handin.md) |
 
 ## Your first 15 minutes
 

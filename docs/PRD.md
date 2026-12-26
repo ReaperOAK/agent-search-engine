@@ -1,6 +1,6 @@
 # PRD: Tiffin, a search engine for agents
 
-Event: Hack the Flame 2.0, Track 1 (Produck). Last updated: 26 Dec 2026, 18:30 IST.
+Event: Hack the Flame 2.0, Track 1 (Produck). Last updated: 26 Dec 2026, 19:10 IST.
 New here? Read [ARCHITECTURE.md](ARCHITECTURE.md) first. It explains what the product does.
 
 ## Problem
@@ -18,20 +18,18 @@ Win the track. That needs two things:
 
 ## Where the others are
 
-[Leaderboard](https://bench.hack.produck.dev/board/flame) at 18:14 IST, now out of 55 tasks:
+[Leaderboard](https://bench.hack.produck.dev/board/flame) at 19:03 IST, out of 55 tasks:
 
 | Engine | Solved | Median tokens |
 | --- | --- | --- |
-| **Tiffin (us, run 5)** | **48** | **1,312** |
-| Horsepower | 42 | 1,243 |
-| CruxSearch | 41 | 757 |
-| Slice | 40 | 1,937 |
-| 32-bit | 39 | 756 |
+| **Tiffin (us, run 6)** | **51** | **756** |
+| Horsepower | 49 | 1,292 |
+| Flame Agent Search | 46 | 460 |
 
 What this tells us:
 
-- We lead by six tasks. Our open failures are role searches (blocker 9, 1 of 4) and multi-step questions (blocker 10, 5 of 9).
-- The other engines answer in fewer tokens than we do. Tokens decide a tie.
+- We lead by two tasks. Our open failures are role searches (blocker 9, 2 of 4) and multi-step questions (blocker 10, 7 of 9).
+- Flame Agent Search reached 46 with 460 tokens. Tokens decide a tie.
 - Every run is listed in [RUNS.md](RUNS.md).
 
 ## How we are scored

@@ -1,6 +1,6 @@
 # C: Sonia. Direct sources, dates, Produck and the write-up
 
-**Your job:** the answer comes from the original source and is true on the date asked. You also own the hand-in text.
+**Your job:** the answer comes from the original source and is true on the date asked. A took over the hand-in text and Produck on 26 December at 18:40, so your engine tasks come first.
 
 **Your file:** `sources.py`. In `find.py`, only the patterns in `ASKS`, which say how a sentence that answers a question reads.
 **Failure reasons you own:** `stale_value`, and `wrong_source` for filings, cases, proceedings and releases.
@@ -44,15 +44,15 @@ python ask.py "newest Go release as of March 1 2025 official Go blog"
 - [ ] Ask about three different days. The page the agent needs must be in the first three results each time, and the dates must be in the same slice as the number
 - [ ] Warn `outdated` only if the page itself says it was replaced
 
-## 4. Hand-in: Produck, write-up and diagram (yours)
+## 4. Hand-in: Produck, write-up and diagram (A does these now; please review)
 
 **Today**
 
 - [ ] Ask on the Produck Discord: is the deadline 11:00 or 17:00 IST? Where do we hand in? Does turning telemetry off affect the build trace?
 - [ ] **Do this first: judges look at the build trace.** Accept the track terms on the event page, pair the plugin with the team, run `/draw-theme`, then `produck check`
-- [ ] Set up the Produck plugin in a separate Claude profile with no work history. It reads your prompts and tool calls and sends masked workflow data to Produck
+- [x] Set up the Produck plugin in a separate Claude profile with no work history. It reads your prompts and tool calls and sends masked workflow data to Produck
 - [ ] Save at least one workflow from this build and reuse it. Judges look at the build trace and at reuse
-- [ ] Start the write-up from [RUNS.md](../RUNS.md). It already says what broke and what fixed it
+- [x] Start the write-up from [RUNS.md](../RUNS.md). It already says what broke and what fixed it
 
 **27 December, 08:00–10:00**
 

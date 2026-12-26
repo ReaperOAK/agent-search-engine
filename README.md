@@ -4,9 +4,20 @@ A local HTTP engine that hands an agent the right piece of the right page. Built
 
 | Call | Returns |
 | --- | --- |
-| `POST /find` | Up to 10 ranked sources, with date, trust and the reason for each |
+| `POST /find` | Up to 3 ranked sources, with date, trust and the reason for each |
 | `POST /inspect` | An outline of the page, most relevant slice first, plus warnings |
 | `POST /open` | One slice: a section, a table or a chart |
+
+```mermaid
+flowchart LR
+    A[Agent] -->|question, role| F["/find<br>3 pages with date, trust, reason"]
+    F -->|page| I["/inspect<br>short outline and warnings"]
+    I -->|piece| O["/open<br>the exact words"]
+    F --- S[Direct sources<br>SEC, courts, standards, releases, Nobel]
+    F --- M[Maker's own site]
+    F --- W[Web search]
+    I --- C[Clean, cut into pieces,<br>rank on this laptop]
+```
 
 ## Set up
 
@@ -43,7 +54,7 @@ Do not run `MODE=practice` or `MODE=final` yourself. See [docs/RUNS.md](docs/RUN
 | --- | --- |
 | `server.py` | HTTP contract, warnings, request log |
 | `find.py` | Slice ranking, web and site search, roles, spam and age signals |
-| `sources.py` | SEC filings, US case law, ACL Anthology |
+| `sources.py` | SEC filings, US case law, ACL Anthology, releases, standards, Nobel laureates |
 | `fetch.py` | HTTP first, browser only when needed, logins kept apart |
 | `extract.py` | Hidden-text and injection cleaning, slices, tables, charts, dates |
 | `tests/` | Local eval, named after the grader's failure reasons |
@@ -52,7 +63,7 @@ What we are building: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plan: [docs/
 
 ## Search coverage
 
-- Direct sources: SEC filings, US court opinions, ACL proceedings, software release notes, RFCs, Python proposals and IANA registries.
+- Direct sources: SEC filings, US court opinions, ACL proceedings, software release notes, RFCs, Python proposals, IANA registries and Nobel laureates.
 - Official sites of well-known products and institutions rank above pages about them.
 - For a quoted claim about an opinion, slices are ranked with the claim and with the full question. The court's own holding gets a plus; a party's argument gets a minus.
 - Tables keep their headers and units. A balance sheet titled after an image file gets its proper name.
