@@ -22,6 +22,10 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 | 8 | 26 Dec, 19:16 | f699aa8 | 52 of 55 | 728 | The version asked for wins, a page beats its text copy, the plain fact leads | 3 failed: 2 `missing_fact`, 1 `wrong_source` |
 | 9 | 26 Dec, 19:27 | f8298a4 | 53 of 55 | 756 | The role that ranked a page best stays with it, only the laureates asked for | 2 failed: 2 `missing_fact` |
 | 10 | 26 Dec, 19:39 | 75a40fa | 54 of 55 | 756 | Each piece names its page, more products in the release source (pull request 2) | 1 failed: 1 `missing_fact` |
+| 11 | 26 Dec, 20:33 | 095bd6f | 53 of 55 | 761 | Report periods, recent Supreme Court opinions, statement tables, founding years, more product sites | 2 failed: 1 `missing_fact`, 1 `wrong_order` |
+| 12 | 26 Dec, 20:43 | test switch, not committed | 52 of 55 | 761 | Experiment: a much longer first piece for role searches | 3 failed: 3 `missing_fact` |
+| 13 | 26 Dec, 20:47 | test switch, not committed | 53 of 55 | 764 | Experiment: a somewhat longer first piece for role searches | 2 failed: 1 `missing_fact`, 1 `wrong_source` |
+| 14 | 26 Dec, 21:02 | 50b5a10 | 54 of 55 | 545 | Only the exact source when a question names it by number, date or registry | 1 failed: 1 `missing_fact` |
 
 ## What we learned
 
@@ -58,5 +62,11 @@ Two older tasks moved from `missing_fact` to `wrong_source` or `wrong_order`, so
 **Run 9.** Removing pages about other people changed the laureate task from `wrong_source` to `missing_fact`. The page title says "Sir Howard Florey" and the text says "Sir Howard Walter Florey". Our piece did not include the title.
 
 **Run 10.** A piece now starts with the page's title when the text does not contain it, and the laureate task passed. The last failure is one role search about AWS Lambda. As far as we can see, the three pages are right and the three facts are in the text we return, so we do not know yet which wording the grader wants.
+
+**Run 11.** Between runs 10 and 11 we wrote 56 questions of our own, on companies, court cases, standards and products that are not in the practice set. The engine answered 42 of them. After general fixes it answers 55. The run itself lost one task: a new pattern for time limits also changed the order of the Cloud Run pages. The pattern now only chooses lines within a page. We also found that Windows halves the speed of a program whose window is not in front, so the server now asks for full speed.
+
+**Runs 12 and 13.** Two experiments on the AWS Lambda task. With almost the whole text of the three right pages in the first piece, it still failed with `missing_fact`, and the three other teams with 54 also have one failure in that group. We stopped working on it. The runs also showed that the grader does not open a first piece that is too long: it opened one of about 1,170 tokens and skipped one of about 1,610.
+
+**Run 14.** When a question names its source exactly, such as an RFC number, a report date or a registry, we now return that one page and no neighbours. The median fell from 756 to 545 tokens and no task was lost.
 
 After run 3 the organizers added 15 practice tasks, so later runs are out of 55. The new ones ask about RFCs, Python proposals, IANA registries, PostgreSQL, AWS Lambda, Google Cloud Run and Nobel laureates.

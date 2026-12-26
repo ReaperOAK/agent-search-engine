@@ -18,14 +18,14 @@ Win the track. That needs two things:
 
 ## Where the others are
 
-[Leaderboard](https://bench.hack.produck.dev/board/flame) at 19:43 IST, out of 55 tasks:
+[Leaderboard](https://bench.hack.produck.dev/board/flame) at 21:08 IST, out of 55 tasks:
 
 | Engine | Solved | Median tokens |
 | --- | --- | --- |
-| **Tiffin (us, run 10)** | **54** | **756** |
+| **Tiffin (us, run 14)** | **54** | **545** |
+| Ledger | 54 | 717 |
 | Horsepower | 54 | 1,319 |
-| Ledger | 51 | 518 |
-| Flame Agent Search | 46 | 460 |
+| Slice | 48 | 2,248 |
 
 What this tells us:
 

@@ -23,14 +23,14 @@
 
 ## 2. Fewer tokens
 
-- [ ] Bring the median under 1,000 without losing a solved task. The next lever is the slice size, `FOCUS` in `find.py`. Locally, 300 costs two first places and 220 loses a task
+- [x] Bring the median under 1,000 without losing a solved task. Run 14: 545, by returning only the exact source when a question names it
 - [x] Return fewer results when a direct source already settles the question
 
 ## 3. Questions we have not seen
 
 The final may use other tasks. Before the freeze:
 
-- [ ] Write 10 questions of our own on other topics, one or two for each blocker, and check the first slice by hand
+- [x] Write questions of our own on other topics. We wrote 56; 55 pass (Angular is left for the Produck reuse session)
 - [ ] Try roles that are not in `ROLE_HINTS`, such as "teacher" or "journalist"
 - [ ] A cookie-only account, an expired cookie with a good password, and a wrong password
 
