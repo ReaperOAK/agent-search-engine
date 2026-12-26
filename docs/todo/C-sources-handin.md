@@ -21,7 +21,9 @@ The final may ask about other products. These return nothing today:
 - [x] "newest Node.js LTS release as of March 1 2025": the 1 in the date was read as version 1. LTS is now also judged on the day asked, not today
 - [x] "PHP 8.4 initial release announcement": PHP now has two address templates, because 8.4 exists only at `/releases/8.4/en.php`
 - [x] .NET (blog post, or the notes on GitHub) and Laravel (one official page for each series)
-- [ ] Java still returns nothing. Angular 19 is missed too: its tag for the first release is not found. Vue works by hand but has no test
+- [x] Java (the OpenJDK tag for general availability), Angular 19 and later (the project changed how it writes its tags) and TypeScript (series from npm, the announcement from Microsoft's blog)
+- [ ] Java 8, 9 and 10 return nothing: OpenJDK has no such tag for them, and openjdk.org and oracle.com/java answer our fetcher with 403
+- [ ] Vue works by hand but has no test
 - [ ] For each product, test the newest and the one before it, on two different dates
 
 ```bash

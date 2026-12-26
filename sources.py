@@ -140,7 +140,11 @@ ANNOUNCED = {
     "php": ["https://www.php.net/releases/{_}_0.php", "https://www.php.net/releases/{v}/en.php"],
     "dotnet": ["https://devblogs.microsoft.com/dotnet/announcing-dotnet-{v}/", "https://github.com/dotnet/core/blob/main/release-notes/{v}.0/{v}.0.0/{v}.0.0.md"],
     "sqlite": ["https://www.sqlite.org/releaselog/{_}_0.html"],
+    "java": ["https://github.com/openjdk/jdk/releases/tag/jdk-{v}-ga"],  # openjdk.org and oracle.com/java refuse us
+    "typescript": ["https://devblogs.microsoft.com/typescript/announcing-typescript-{-}/"],
 }
+# Products the lifecycle data does not list under the name people use. "data" names the entry with the same releases
+UNLISTED = [{"name": "java", "label": "Java", "aliases": ["JDK", "OpenJDK"], "data": "oracle-jdk"}, {"name": "typescript", "label": "TypeScript", "aliases": []}]
 
 
 def newest_first(names):
@@ -154,11 +158,23 @@ async def sqlite_series(fetcher):
     return [{"name": v, "releaseDate": d} for d, v in rows]
 
 
+async def typescript_series(fetcher):
+    """TypeScript's published versions: a series begins with its first version that is not a beta or a release candidate."""
+    times = (await load(fetcher, "https://registry.npmjs.org/typescript") or {}).get("time", {})
+    first = {}
+    for day, v in sorted((day, v) for v, day in times.items() if re.fullmatch(r"\d+\.\d+\.\d+", v)):
+        first.setdefault(v.rsplit(".", 1)[0], day[:10])
+    return [{"name": v, "releaseDate": d} for v, d in first.items()]
+
+
+OWN_SERIES = {"sqlite": sqlite_series, "typescript": typescript_series}
+
+
 async def releases(fetcher, query):
     """Official notes for the first release of the newest series, or the one before it, on the date asked about."""
     if not re.search(r"\breleas|\bLTS\b|\bstable\b|\b(?:newest|latest) (?:[\w.]+ ){0,3}version", query, re.I):
         return []
-    products = (await load(fetcher, EOL) or {}).get("result", [])
+    products = (await load(fetcher, EOL) or {}).get("result", []) + UNLISTED
     hits = [(len(n), p) for p in products for own in [p["label"].removeprefix("Microsoft ")]  # people say ".NET"
             for n in [p["label"], own, *p["aliases"], p["name"]]
             if re.search(rf"(?<![\w.-]){re.escape(n)}(?![\w-])", query, 0 if len(n) < 4 or n in (p["label"], own) else re.I)]
@@ -166,7 +182,7 @@ async def releases(fetcher, query):
         return []
     product = max(hits, key=lambda x: x[0])[1]
     name = product["name"]
-    series = await sqlite_series(fetcher) if name == "sqlite" else (await load(fetcher, EOL + name + "/") or {}).get("result", {}).get("releases", [])
+    series = await OWN_SERIES[name](fetcher) if name in OWN_SERIES else (await load(fetcher, EOL + product.get("data", name) + "/") or {}).get("result", {}).get("releases", [])
     from extract import DATE, iso
     asked = re.search(rf"\b(?:as of|on|at|by|before) {DATE}", query)
     day = asked and iso(asked[1]) or date.today().isoformat()
@@ -191,7 +207,8 @@ async def releases(fetcher, query):
         latest, what = r.get("latest") or {}, "first release"
         link = latest.get("link") or ""
         if not shapes and latest.get("name") and latest["name"] in link:
-            urls += [link.replace(latest["name"], x) for x in (f"{v}.0", v, f"{v}.0.0")]
+            # a project may begin or stop writing "v" in its tags between the first release and the latest
+            urls += [re.sub(rf"v?{re.escape(latest['name'])}", mark + x, link) for mark in ("v", "") for x in (f"{v}.0", v, f"{v}.0.0")]
         elif not shapes and re.search(rf"(?<![\d.]){re.escape(v)}(?!\d|\.\d)", link):  # one page for the whole series
             urls, what = [link], "release notes"
         got = await asyncio.gather(*(fetcher.get(u, render=False) for u in urls), return_exceptions=True)
@@ -201,7 +218,7 @@ async def releases(fetcher, query):
     for v, (url, when, what) in zip(order, await asyncio.gather(*map(notes, order))):
         if url:
             out.append({"url": url, "title": f"{product['label']} {v} {what}", "date": when, "trust": 0.97,
-                        "why": f"Official {'notes for the first release' if what == 'first release' else what} of {product['label']} {v}.", "text": query, "primary": 2 - 0.1 * len(out)})
+                        "why": f"Official {'page for the first release' if what == 'first release' else what} of {product['label']} {v}.", "text": query, "primary": 2 - 0.1 * len(out)})
     return out
 
 
