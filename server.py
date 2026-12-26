@@ -121,7 +121,9 @@ async def do_inspect(body):
     outline = [{"slice_id": s.id, "kind": s.kind, "title": s.title[:90], "tokens": extract.tokens(s.content)} for s in ranked]
     best = await asyncio.to_thread(focus, query, doc, ranked, bool(role))
     if best:
-        outline = [best, *(o for o in outline if not extract.is_short(doc) or o["kind"] == "chart")]
+        by_id = {s.id: s for s in doc.slices}
+        whole = {name for name, ends in extract.held(best["slice_id"]) if len(extract.picked(by_id[name], ends)) == len(extract.pieces(by_id[name]))}
+        outline = [best, *(o for o in outline if o["slice_id"] not in whole and (not extract.is_short(doc) or o["kind"] == "chart"))]
     return {"outline": outline, "warnings": doc.warnings}
 
 

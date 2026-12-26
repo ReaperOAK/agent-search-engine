@@ -140,7 +140,7 @@ ANNOUNCED = {
     "php": ["https://www.php.net/releases/{_}_0.php", "https://www.php.net/releases/{v}/en.php"],
     "dotnet": ["https://devblogs.microsoft.com/dotnet/announcing-dotnet-{v}/", "https://github.com/dotnet/core/blob/main/release-notes/{v}.0/{v}.0.0/{v}.0.0.md"],
     "sqlite": ["https://www.sqlite.org/releaselog/{_}_0.html"],
-    "java": ["https://github.com/openjdk/jdk/releases/tag/jdk-{v}-ga"],  # openjdk.org and oracle.com/java refuse us
+    "java": ["https://inside.java/{day}/the-arrival-of-java-{v}/", "https://inside.java/{day}/the-arrival-of-java{v}/", "https://github.com/openjdk/jdk/releases/tag/jdk-{v}-ga"],  # openjdk.org and oracle.com/java refuse us
     "typescript": ["https://devblogs.microsoft.com/typescript/announcing-typescript-{-}/"],
 }
 # Products the lifecycle data does not list under the name people use. "data" names the entry with the same releases

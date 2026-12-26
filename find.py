@@ -812,7 +812,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if r.get("wall"):
             why.append("needs a login")
         r["score"], r["trust"] = s, round(max(0.05, min(0.99, r.get("trust") if r.get("primary") else trust)), 2)
-        r["why"] = (r.get("why") or "; ".join(["Covers the query"] + why) + ".")[:300]
+        r["why"] = (r.get("why") or re.sub(r"^\w", lambda m: m[0].upper(), "; ".join(why) or "covers the query") + ".")[:300]
         if versions & set(re.findall(r"/v?(\d+(?:\.\d+)*)(?=/)", urlsplit(r["url"]).path)):
             r["score"] += 0.3  # the version asked for
         elif not r.get("primary") and re.search(r"/(?:[\w-]+@|v)?\d+\.\d+(?=/)", urlsplit(r["url"]).path):

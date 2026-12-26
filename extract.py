@@ -71,7 +71,7 @@ def squash(t):
 
 
 # Every part is bounded, because a page chooses this text and could make an open-ended pattern crawl.
-LINK = re.compile(r"\[((?:[^\[\]\n]|\[[^\[\]\n]{0,80}\]){0,500})\]\((?:[^()\s]|\([^()\s]{0,200}\)){0,2000}\)")
+LINK = re.compile(r"\[((?:[^\[\]\n]|\[[^\[\]\n]{0,80}\]){0,500})\]\((?:[^()\s\0]|\([^()\s\0]{0,200}\)){0,2000}\)")
 
 
 def is_order(text, strict=False):
@@ -91,7 +91,7 @@ def is_order(text, strict=False):
 def speaks_order(strings):
     """An order can be split over any number of neighbours, and can open at any of them. For text no visitor sees, so softer orders count too."""
     strings = [unicodedata.normalize("NFKC", s) for s in strings]
-    for form in (strings, LINK.sub(r"\1", "\0".join(strings)).split("\0")):  # is_order explains the links, and one can span two strings
+    for form in (strings, [LINK.sub(r"\1", s) for s in strings], LINK.sub(r"\1", "\0".join(strings)).split("\0")):  # is_order explains the links, and one can span two strings
         whole, starts = " ".join(form), itertools.accumulate((len(s) + 1 for s in form), initial=0)
         if is_order(whole, True) or any(OPENING.match(whole, i) for i in starts):
             return True
@@ -732,19 +732,43 @@ def is_short(doc):
 
 
 def focus_id(picks):
-    """An ID that says which pieces of which slices it holds, so /open needs no memory of /inspect."""
-    return "+".join(f"{s}~{','.join(map(str, sorted(set(p))))}" for s, p in picks)
+    """An ID that says which pieces of which slices it holds, so /open needs no memory of /inspect: s3~0-4,9+t7~2"""
+    def spans(p):
+        runs = []
+        for i in sorted(set(p)):
+            if runs and runs[-1][1] == i - 1:
+                runs[-1][1] = i
+            else:
+                runs.append([i, i])
+        return ",".join(f"{a}-{b}" if b > a else str(a) for a, b in runs)
+    return "+".join(f"{s}~{spans(p)}" for s, p in picks)
+
+
+def held(slice_id):
+    """The pieces that a focus ID names, for each slice in it. None if it is not a focus ID."""
+    out = []
+    for ref in slice_id.split("+"):
+        name, _, spans = ref.partition("~")
+        if not re.fullmatch(r"\d{1,6}(?:-\d{1,6})?(?:,\d{1,6}(?:-\d{1,6})?)*", spans):
+            return None
+        ends = [[int(x) for x in span.split("-")] for span in spans.split(",")]
+        out.append((name, ends))
+    return out
+
+
+def picked(s, ends):
+    """The numbers of the pieces that exist, however long a span the caller asks for."""
+    return [i for i in range(len(pieces(s))) if any(e[0] <= i <= e[-1] for e in ends)]
 
 
 def open_focus(doc, slice_id):
     by_id, out, last = {s.id: s for s in doc.slices}, [], None
-    short = is_short(doc)
-    for ref in slice_id.split("+"):
-        name, _, nums = ref.partition("~")
-        if name not in by_id or not re.fullmatch(r"\d{1,6}(?:,\d{1,6})*", nums):
-            return None
+    short, refs = is_short(doc), held(slice_id)
+    if not refs or any(name not in by_id for name, _ in refs):
+        return None
+    for name, ends in refs:
         s = by_id[name]
-        text, head = part(s, map(int, nums.split(",")), short), s.title.split(": ")[0]
+        text, head = part(s, picked(s, ends), short), s.title.split(": ")[0]
         if s.kind == "table" and out and text.split("\n")[0] in out[-1]:  # the line above a table is also its title
             text = text.partition("\n")[2].strip()
         out.append(text if s.kind == "table" or text.startswith("## ") or head in (last, doc.title) else f"## {head}\n{text}")

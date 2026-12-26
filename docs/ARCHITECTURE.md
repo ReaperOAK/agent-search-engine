@@ -91,7 +91,7 @@ flowchart TD
 2. **Check access.** Detect login walls and "not found" pages that answer 200.
 3. **Clean.** Remove text a person could not see if it gives orders, and visible sentences that give orders to an AI. Keep attacks that are quoted, because an article about an attack is real content.
 4. **Slice.** Cut at headings. Keep tables whole, join split cells such as `$` and `5,409`, and keep the "in millions" note.
-5. **Pick the best passages.** The first entry of every outline is not a slice of the page as cut in step 4. It holds the few sentences or table rows, from anywhere on the page, that best answer the query, word for word. Its ID lists the pieces, such as `t16~5,9+s12~2,3`. A short page comes back whole. This matters most: the grader opens only the first entry of a web page.
+5. **Pick the best passages.** The first entry of every outline is not a slice of the page as cut in step 4. It holds the few sentences or table rows, from anywhere on the page, that best answer the query, word for word. Its ID lists the pieces, such as `t16~5,9+s12~2-4`. A short page comes back whole. This matters most: the grader opens only the first entry of a web page.
 6. **Rank the rest.** Word match picks 12 slices, then a small local model orders them. For a table, the model reads the title, columns and row labels without the numbers. Tables also get points when a row label matches the query, or when the query names the table by its title.
 
 ## Who owns what

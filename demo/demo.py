@@ -1,7 +1,7 @@
 """The engine with a page to look at: python demo/demo.py, then open http://127.0.0.1:8790
 
 The benchmark never uses this file. The page calls the same /find, /inspect and /open as an agent.
-ALLOW_PRIVATE=1 lets the engine read the kettle shop below, which plants orders for agents. Without it that example is blocked, as it should be.
+The engine refuses addresses on this computer, so the kettle shop, which plants orders for agents, is handed to it instead of fetched.
 """
 import os, sys
 
@@ -10,10 +10,22 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import uvicorn
 from fastapi import Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import extract
-from server import app, handle, load, text_field
+from server import app, docs, handle, load, text_field
+
+HOME = "http://127.0.0.1:8790"
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
+
+
+@app.middleware("http")
+async def own_page_only(request: Request, go):
+    """Another site open in the same browser must not use the engine."""
+    if request.headers.get("origin", HOME) != HOME:
+        return JSONResponse({"error": {"code": "blocked", "message": "Only this page may ask."}}, 403)
+    return await go(request)
 
 
 async def do_size(body):
@@ -37,4 +49,6 @@ async def shop():
 
 
 if __name__ == "__main__":
+    with open(os.path.join(HERE, "shop.html"), encoding="utf8") as f:
+        docs[HOME + "/shop", ""] = extract.parse_html(f.read(), HOME + "/shop")
     uvicorn.run(app, host="127.0.0.1", port=8790, log_level="warning")
