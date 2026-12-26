@@ -233,8 +233,8 @@ async def nobel(fetcher, query):
     weight = {w: math.log(len(pool) / n) for w in want if (n := sum(w in x[4] for x in pool))}
     first = re.search(r"\bfirst Nobel\b", query) and min((x[3] for x in pool), default=None)
     scored = sorted(((sum(weight[w] for w in weight if w in x[4]) + 3 * (x[3] == first), x) for x in pool), key=lambda x: -x[0])
-    return [{"url": x[0], "title": x[1], "date": None, "trust": 0.98, "why": "Facts about the laureate and the prize, from the Nobel Foundation.", "text": query, "primary": 2 - 0.1 * i}
-            for i, (score, x) in enumerate(scored[:2]) if score > 4 and score > 0.6 * scored[0][0]]
+    return [{"url": x[0], "title": x[1], "date": None, "trust": 0.98, "why": "Facts about the laureate and the prize, from the Nobel Foundation.", "text": query, "primary": 2 - 0.1 * i, "under": x[0].rsplit("/facts", 1)[0] + "/"}
+            for i, (score, x) in enumerate(scored[:2]) if score > 4 and score > 0.8 * scored[0][0]]
 
 
 CONNECTORS = (sec, case_law, anthology, releases, standards, nobel)

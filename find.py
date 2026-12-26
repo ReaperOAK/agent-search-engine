@@ -182,10 +182,12 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
     (r"\breleas", rf"\b{extract.DATE}\b"),
     (r"\bdesign|\barchitect", r"\bdesigned by\b|\barchitect\b"),
     (r"\bpric(?:e|es|ing)\b|\bcost|\bcharge", r"[$\u20ac\u00a3\u20b9]\d"),
+    (r"\bfree\b|\ballowance\b", r"\bfree (?:tier|plan|allowance|quota)s?\b[^.|]{0,20}\b(?:includes?|covers?|gives?)\b[^.|]{0,80}\brequests\b"),
     (r"\bfree\b|\ballowance\b", r"\bfree\b[^.|]{0,60}\brequests\b|\brequests\b[^.|]{0,60}\bfree\b|\bincluded? (?:per|each|a) month\b"),
     (r"\bfraction\b|\bpercent", rf"{NUMBER} ?(?:%|percent)"),
-    (r"\bmemory\b", rf"\bmemory\b[^.\n]{{0,80}}{NUMBER} ?[KMGT]i?B\b|{NUMBER} ?[KMGT]i?B\b[^.\n]{{0,40}}\bmemory\b"),
+    (r"\bmemory\b", rf"\bmemory\b[^.\n]{{0,80}}{NUMBER} ?[KMGT]i?B\b|{NUMBER} ?[KMGT]i?B\b[^.\n]{{0,40}}\bmemory\b|\bmemory\b[^.\n]{{0,60}}\|\n[^\n]{{0,60}}\n[^\n]{{0,60}}{NUMBER} ?[KMGT]i?B\b"),
     (r"\bcpu\b", r"\bcpu\b[^.\n]{0,80}\b\d+ ?(?:ms|milliseconds|seconds|min(?:utes)?)\b"),
+    (r"\bmanaged keys?\b", r"\b(?:can|may|prefer|optional\w{0,2}|instead)\b[^.]{0,80}\bcustomer[- ]managed\b|\bcustomer[- ]managed\b[^.]{0,80}\b(?:instead|optional\w{0,2}|if you)\b"),
     (r"\bencrypt", r"\bencrypt\w*\b[^.]{0,160}\bkeys?\b"),
     (r"\bexcept(?:ion)?s?\b|\bforbid|\bprohibit|\bmust not\b", r"\bmust not\b|\b(?:is|are) not (?:allowed|permitted)\b|\bunless\b"),
     (r"\bversions?\b", r"\b(?:since|starting with|starting from|as of|from|in)\b[^.\n]{0,30}\b\d+\.\d+\b"),
@@ -334,7 +336,7 @@ def focus(query, doc, ranked, role=False):
         picks.setdefault(s.id, []).extend(run)
         used += n
     for s in doc.slices:  # half of a short fact box misleads: take all of it
-        if s.id in picks and s.kind == "section" and extract.tokens(s.content) <= 200:
+        if s.id in picks and s.kind in ("section", "table") and extract.tokens(s.content) <= 200:
             picks[s.id] = range(len(extract.pieces(s)))
     ref = extract.focus_id(list(picks.items()))
     return {"slice_id": ref, "kind": "section", "title": f"Best passages: {units[order[0]][0].title}"[:90], "tokens": extract.tokens(extract.open_focus(doc, ref))}
@@ -482,7 +484,7 @@ OFFICIAL = re.compile(r"\.(?:gov|edu|mil)(?:\.[a-z]{2})?$|\.int$|^(?:docs|develo
 
 ROLE_HINTS = [
     (r"financ|procure|budget|account|buyer|purchas|sales|cfo", "pricing plans minimum monthly charge cost per additional million requests free monthly allowance included usage", r"pric|billing|cost|plans?\b"),
-    (r"engineer|develop|devops|sre|architect|programmer", "technical limits quotas maximum memory CPU time per request API reference configuration", r"limit|quota|reference|api|config|runtime"),
+    (r"engineer|develop|devops|sre|architect|programmer", "technical limits quotas memory limit for services CPU time per request API reference configuration", r"limit|quota|reference|api|config|runtime"),
     (r"secur|compliance|privacy|risk|audit|ciso", "security design overview isolation boundary encryption at rest environment variables customer managed key patch time", r"secur|isolat|encrypt|trust|compliance|incident"),
     (r"legal|lawyer|counsel|attorney", "terms law regulation contract", r"terms|legal|law|policy"),
     (r"disaster|relief|emergency|humanitarian", "disaster relief emergency feeding field kitchen deployment", r"relief|emergency|disaster|feeding"),
@@ -536,7 +538,7 @@ async def official(fetcher, query, days):
         host = re.sub(r"^www\.", "", (urlsplit(site[1]).hostname or "").lower()) if site else ""
         if not host or SHARED_HOSTS.search(host) or JUNK_HOSTS.search(host) or HOSTING.search(host) or sources.OPEN_TO_ALL.search(site[1]):
             return []  # anyone can have a page there
-        return [r | {"own": name} for r in await tavily(fetcher.client, query, days, 5, (host,), "basic")
+        return [r | {"own": name} for r in await tavily(fetcher.client, query, days, 6, (host,), "basic")
                 if ("." + (urlsplit(r["url"]).hostname or "").lower()).endswith("." + host) and not sources.OPEN_TO_ALL.search(r["url"])]
     got = await asyncio.gather(*(one(n) for n in titles_in(query)), return_exceptions=True)
     return next((g for g in got if isinstance(g, list) and g), [])
@@ -576,8 +578,8 @@ def own_address(page):
     """The address a page gives for itself, if it is a plain one on the same site. The page wrote it, so it is checked like any other text."""
     here = urlsplit(page.url)
     kept = urlunsplit(here._replace(fragment=""))
-    if sources.OPEN_TO_ALL.search(page.url) or SHARED_HOSTS.search(here.hostname or ""):
-        return kept  # many authors share this site: one must not pass for another
+    if here.hostname != WIKI and (sources.OPEN_TO_ALL.search(page.url) or SHARED_HOSTS.search(here.hostname or "")):
+        return kept  # many authors share this site: one must not pass for another. The encyclopedia writes the tag itself
     tag = next((t for t in re.findall(r"<link\b[^<>]{1,2000}>", page.text[:100000]) if 'rel="canonical"' in t), "")
     m = re.search(r'\bhref="(https?://[A-Za-z0-9.:-]+(?:/[\w.~!$&\'()*+,;=:@%/?-]*)?)"', tag)
     if not m or len(m[1]) > 500:
@@ -588,7 +590,7 @@ def own_address(page):
     except ValueError:
         return kept
     said = urlunsplit(there._replace(path=quote(there.path, safe="/%~!$&'()*+,;=:@"), query=quote(there.query, safe="%~!$'()*+,;=:@/?&"), fragment=""))
-    if not same or sources.OPEN_TO_ALL.search(said) or extract.is_order(re.sub(r"[-_/+.=&?]+|%20", " ", unquote(said))):
+    if not same or here.hostname != WIKI and sources.OPEN_TO_ALL.search(said) or extract.is_order(re.sub(r"[-_/+.=&?]+|%20", " ", unquote(said))):
         return kept
     return said
 
@@ -604,6 +606,23 @@ def same_name(doc, query):
     return re.search(r"\]\((https://[^\s]+?)\)(?:\s|,|$|\.)", lines[score.index(max(score))] + " ")
 
 
+LOCALE = re.compile(r"(?<=/)(?:[a-z]{2}|[a-z]{2}[-_][A-Za-z]{2})/")
+
+
+def one_of_each(found):
+    """Best first, without copies of a page kept already: the same site in another language, or the same text at another address."""
+    kept, spots = [], set()
+    for r in found:
+        p = urlsplit(r["url"])
+        path, plain = re.subn(r"(?:/index)?\.md$", "", LOCALE.sub("", p.path, count=1))  # docs sites serve each page again as plain text
+        spot, grams = (p.hostname, path.rstrip("/"), "" if plain else p.query), r.get("grams") or set()
+        if spot in spots or any(k["host"] == p.hostname and grams and k["grams"] and len(grams & k["grams"]) > 0.9 * max(len(grams), len(k["grams"])) for k in kept):
+            continue
+        spots.add(spot)
+        kept.append(r | {"host": p.hostname, "grams": grams})
+    return kept
+
+
 async def find(fetcher, query, role=None, freshness=None, source=None, account=None):
     started, days = time.monotonic(), (freshness or {}).get("max_age_days")
     hint, wants = role_terms(role)
@@ -616,7 +635,9 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if r.get("primary"):
             return
         try:
-            page = await asyncio.wait_for(fetcher.get(r["url"], account, render=site), 9 if site else 5)
+            job = asyncio.ensure_future(fetcher.get(r["url"], account, render=site))
+            job.add_done_callback(lambda j: j.cancelled() or j.exception())
+            page = await asyncio.wait_for(asyncio.shield(job) if r.get("own") else job, 9 if site else 5)  # the agent will want a slow official page next: let it arrive
         except (asyncio.TimeoutError, httpx.TimeoutException):
             r["slow"] = True
             return
@@ -668,12 +689,14 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     rel = await asyncio.to_thread(rerank, query if site else full, passages)
     fit = await asyncio.to_thread(rerank, f"{' '.join(keywords(query)[0])} for a {role}", passages) if site and role else None
     grams = [shingles(r.get("body", "")) for r in found]
+    asks = [a for q, a in ASKS if q.search(full)]
     newest = max((r["date"] for r in found if r["date"]), default=None)
     for i, r in enumerate(found):
         body, host = r.get("body", ""), urlsplit(r["url"]).hostname or ""
         s, why, trust = rel[i] + 0.3 * r.get("base", 0), [], 0.5
         if fit:  # the same topic, told for this reader
             s = 2 * (rel[i] + 0.03) * (fit[i] + 0.05) + 0.3 * rel[i]
+        s += 0.2 * sum(bool(a.search(r.get("best") or r.get("text", ""))) for a in asks) / len(asks) if asks else 0  # reads like an answer
         if r.get("primary"):
             s, trust = s + r["primary"], r["trust"]
         if OFFICIAL.search(host):
@@ -728,16 +751,19 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if r.get("status", 200) >= 400:  # a source we cannot open is no use to the agent
             s, trust = s - 1.5, trust - 0.2
             why.append("could not be opened")
-        if r.get("slow"):
+        if r.get("slow") and not r.get("own"):
             s -= 0.4
         if r.get("wall"):
             why.append("needs a login")
         r["score"], r["trust"] = s, round(max(0.05, min(0.99, r.get("trust") if r.get("primary") else trust)), 2)
         r["why"] = (r.get("why") or "; ".join(["Covers the query"] + why) + ".")[:300]
-        r["first_hand"] = bool(first and not spam)
-    found.sort(key=lambda r: -r["score"])
+        r["first_hand"], r["grams"] = bool(first and not spam), grams[i]
+    found = one_of_each(sorted(found, key=lambda r: -r["score"]))
     if found[0].get("primary"):  # the source itself: copies and retellings add nothing but reading
         found = [r for r in found if r.get("primary") or sources.at_home(r["url"], query) or urlsplit(r["url"]).hostname == urlsplit(found[0]["url"]).hostname]
+        if under := found[0].get("under"):  # one person of many on that site: the others are not the answer
+            found = [r for r in found if r.get("primary") or r["url"].startswith(under)]
+        found = found[:max(2, sum(bool(r.get("primary")) for r in found))]
     if found[0]["first_hand"]:  # lists that copy each other would outvote the one page that measured
         found = [r for r in found if not r.get("copied")]
     return [{k: r[k] for k in ("url", "title", "date", "trust", "why")} | {"title": extract.scrub(r["title"])[0][:90] or r["url"]} for r in found[:RESULTS - (not role and not site and bool(TABULAR.search(query)) and found[0].get("fit", 0) > 1.2)]]
