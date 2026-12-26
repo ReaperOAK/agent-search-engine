@@ -133,7 +133,6 @@ def how_hidden(d):
 
 def css_rules(sheet):
     """Selector and declarations of each rule, in linear time whatever the input."""
-    sheet = sheet[:400_000]
     clean, at = [], 0
     while (start := sheet.find("/*", at)) >= 0:
         clean.append(sheet[at:start])
@@ -157,23 +156,29 @@ def same_as_background(node, styles):
         return False
     while node is not None:
         d = styles.get(node.mem_id, {})
-        if "background-image" in d:
+        if re.search(r"url\(|gradient\(|image", d.get("background-image", "")):
             return False
         if bg := d.get("background-color") or d.get("background"):
             bg = css_colour(bg if bg.startswith("rgb") else bg.split(" ")[0])
-            if bg not in ("transparent", "none", "inherit", "initial"):
+            if bg not in ("transparent", "none", "inherit", "initial", "unset", "revert"):
                 return bg == fg
         node = node.parent
     return fg == "#ffffff"
 
 
 def remove_hidden(tree, css):
-    styles, nodes, asked = {}, {}, 0
+    styles, nodes, asked, unsure = {}, {}, 0, False
+    names = {w for n in tree.css("[class],[id]") for w in f"{n.attributes.get('class') or ''} {n.attributes.get('id') or ''}".split()}
+
+    def can_match(sel):
+        return "\\" in sel or any(names.issuperset(re.findall(r"[.#]([\w-]+)", re.sub(r"\[[^\[\]]*\]", "", part))) for part in sel.split(","))
+
     for sel, d in css_rules(css + "\n" + "\n".join(n.text() for n in tree.css("style"))):
-        if not VISUAL & d.keys() or not sel or sel.startswith("@") or re.search(r":(hover|focus|active|before|after|not|checked|visited|disabled)", sel):
+        if not VISUAL & d.keys() or not sel or sel.startswith("@") or re.search(r":(hover|focus|active|before|after|not|checked|visited|disabled)", sel) or not can_match(sel):
             continue
         asked += 1
         if asked > 2500:
+            unsure = True
             break
         try:
             for n in tree.css(sel.replace(":root", "html")):
@@ -190,6 +195,8 @@ def remove_hidden(tree, css):
         if kind:
             marks.append((n, kind))
     marks += [(n, "soft") for n in tree.css("[hidden],[aria-hidden=true]")]
+    if unsure:  # too many rules to know what is visible, so hold short passages to the strict test
+        marks += [(n, "strong") for n in tree.css("p,div,span,li,td,a,b,i,em,strong,section") if len(n.text()) < 600]
     doomed = []
     for n, kind in marks:
         text = squash(n.text(separator=" "))

@@ -94,10 +94,25 @@ def is_login_wall(page):
     return len(text) < 1500 and (has_password or bool(LOGIN_TEXT.search(text)))
 
 
+def own_frame(request, account):
+    """The login goes with the first page load and with requests that the account's own site makes, not with a frame from elsewhere."""
+    try:
+        frame = request.frame
+    except Exception:  # a request with no frame yet
+        return False
+    if request.is_navigation_request() and frame.parent_frame is None:
+        return request.method == "GET"
+    while frame:
+        if not account_applies(frame.url, account):
+            return False
+        frame = frame.parent_frame
+    return True
+
+
 class Fetcher:
     def __init__(self):
         no_cookies = CookieJar(DefaultCookiePolicy(allowed_domains=[]))  # a shared jar would leak one account into the next
-        self.client = httpx.AsyncClient(http2=True, cookies=no_cookies, timeout=15, headers={"User-Agent": UA, "Accept-Language": "en"},
+        self.client = httpx.AsyncClient(http2=True, cookies=no_cookies, trust_env=False, timeout=15, headers={"User-Agent": UA, "Accept-Language": "en"},
                                         limits=httpx.Limits(max_connections=40))
         self.client._transport._pool._network_backend = PublicOnly()
         self.cache, self.locks, self.sessions = {}, {}, {}
@@ -130,6 +145,8 @@ class Fetcher:
                     # a form or request body never follows a redirect to another origin
                     if r.status_code in (301, 302, 303) or origin(target) != origin(url):
                         method, kw = "GET", {k: v for k, v in kw.items() if k not in ("data", "content")}
+                    if origin(target) != origin(url):  # nor do headers a page's script may have set
+                        kw["headers"] = {k: v for k, v in (kw.get("headers") or {}).items() if k.lower() in ("accept", "accept-language", "user-agent")}
                     url = target
                     continue
                 body = bytearray()
@@ -225,7 +242,9 @@ class Fetcher:
                     return await route.abort()
                 try:
                     keep = {k: v for k, v in q.headers.items() if k not in ("host", "cookie", "accept-encoding", "content-length", "connection")}
-                    r = await self.request(q.method, q.url, account, headers=keep, content=q.post_data_buffer)
+                    r = await self.request(q.method, q.url, account if own_frame(q, account) else None, headers=keep, content=q.post_data_buffer)
+                    if origin(r.url) != origin(q.url):  # the browser would credit this body to the wrong site
+                        return await route.abort()
                     drop = ("content-encoding", "content-length", "transfer-encoding", "set-cookie", "connection")
                     await route.fulfill(status=r.status, body=r.body, headers={k: v for k, v in r.headers.items() if k.lower() not in drop})
                 except (Blocked, httpx.HTTPError):
@@ -252,7 +271,7 @@ class Fetcher:
         async def one(u):
             try:
                 r = await asyncio.wait_for(self.request("GET", u, account), 4)
-                return r.text if r.status == 200 and len(r.body) < 300_000 else ""
+                return r.text if r.status == 200 and len(r.body) < 2_000_000 else ""
             except Exception:
                 return ""
         return "\n".join(await asyncio.gather(*map(one, urls)))
