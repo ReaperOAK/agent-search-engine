@@ -24,7 +24,16 @@ Tiffin never writes an answer. A small ranking model runs on the laptop's proces
 
 ## How we used Produck
 
-_To be written from the real build trace. Nothing is claimed here until it has happened._
+Questions such as "the newest Java LTS release on this date" need the official announcement, and every product publishes it in its own way. That is the same kind of work again and again, so it was the right work to save.
+
+| Session | What Produck did | Result |
+| --- | --- | --- |
+| 1 | We searched for a workflow first and found none that fits. After the work was reviewed, we saved it as `add-official-release-source`: show the miss, check the official address, find the general cause, write a failing test, make the smallest fix, run every test, check live on two dates | PHP 8.4, Node.js LTS, .NET and Laravel, [pull request 2](https://github.com/ReaperOAK/agent-search-engine/pull/2) |
+| 2, new, with none of our earlier conversation | It found the saved workflow and followed it | Java, Angular and TypeScript in 7 minutes, [pull request 4](https://github.com/ReaperOAK/agent-search-engine/pull/4) |
+
+What the reuse gave us: the second session checked addresses before it wrote code, and looked for the general cause before it added a product. That turned "Angular 19 is missing" into a fix for every project that changed how it writes its tags.
+
+What did not work: the workflow said an address that answers 200 is good, but one site answers 200 for versions that do not exist. Three causes it listed were already fixed. We tried to save an improved version from session 2, and Produck refused because it judged the session to hold sensitive content. We did not work around that. Its status is still "unverified", because its checks ask the agent for evidence and do not run by themselves.
 
 ## Score
 
@@ -42,6 +51,8 @@ _To be written from the real build trace. Nothing is claimed here until it has h
 | 15 | 54 of 55 | 534 |
 
 These are practice runs. The final score goes here after the final run. [RUNS.md](RUNS.md) lists what failed each time and why.
+
+The practice set does not show what happens with other questions, so we wrote 56 of our own about companies, court cases, standards and products that are not in it. The engine answered 42 of them at first and answers all 56 now. We fixed what those questions showed us, so 42 is the honest measure of a first try, and 56 shows that the fixes hold.
 
 ## Known limits
 
