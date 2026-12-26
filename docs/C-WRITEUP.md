@@ -57,7 +57,7 @@ What did not work: the workflow said an address that answers 200 is good, but on
 
 These are practice runs. The final score goes here after the final run. [RUNS.md](RUNS.md) lists what failed each time and why.
 
-The practice set does not show what happens with other questions, so we wrote 56 of our own about companies, court cases, standards and products that are not in it. The engine answered 42 of them at first. We fixed what those questions showed us, so 42 is the honest measure of a first try. Later we wrote 56 more that no fix had seen, and the engine answered 50 at the first try. In our latest check it answers 55 of the first set and 51 of the second.
+The practice set does not show what happens with other questions, so we wrote 56 of our own about companies, court cases, standards and products that are not in it. The engine answered 42 of them at first. We fixed what those questions showed us, so 42 is the honest measure of a first try. Later we wrote 56 more that no fix had seen, and the engine answered 50 at the first try. In our latest check it answers 55 of the first set and 54 of the second.
 
 ## Known limits
 

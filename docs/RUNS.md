@@ -81,6 +81,6 @@ Two older tasks moved from `missing_fact` to `wrong_source` or `wrong_order`, so
 
 **Run 18.** The best score so far: 54 tasks at a median of 265 tokens. The one failure is the AWS Lambda task. The proceedings site took up to 15 seconds to answer that night, so the engine now keeps public PDFs and that site's volume list on disk for half a day. Pages behind a login, pages the site marks as private and addresses with a query are never kept.
 
-**A second set of our own questions.** Before run 16 we wrote 56 more questions that no fix had seen. The engine answered 50 of them at the first try, against 42 for the first set. It now answers 51. The open ones are two filings of companies that changed or left the exchange, one wrong table, and two products whose pages differ by role.
+**A second set of our own questions.** Before run 16 we wrote 56 more questions that no fix had seen. The engine answered 50 of them at the first try, against 42 for the first set. It now answers 54, after we learned to find filings of companies that were bought or renamed. The open ones are two products whose pages differ by role.
 
 After run 3 the organizers added 15 practice tasks, so later runs are out of 55. The new ones ask about RFCs, Python proposals, IANA registries, PostgreSQL, AWS Lambda, Google Cloud Run and Nobel laureates.

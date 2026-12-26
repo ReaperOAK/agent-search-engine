@@ -221,7 +221,7 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
 ]]
 BACK = re.compile(r"^(?:.* > )?(?:references?|notes?|citations?|sources?|bibliography|external links|further reading|see also|footnotes?|head matter|navigation|index|(?:table of )?contents|web resources|related\b.*)(?::|$)", re.I)
 WINDOW, FOCUS = 80, 420  # tokens
-SENTENCE, BRIEF, HOLDING = 40, 220, 160  # the same, on a page that is the one source; a question about a cited case wants one holding
+SENTENCE, BRIEF, HOLDING = 40, 220, 140  # the same, on a page that is the one source; a question about a cited case wants one holding
 FACT = 16  # tokens a line, at most, in a list of facts
 NEW = 0.5  # how much a passage gains when it covers a part of the question that the others leave open
 SHORT = 200  # a section or table up to this size is not cut
