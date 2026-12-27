@@ -1535,3 +1535,23 @@ def test_a_unit_in_the_first_row_does_not_hide_the_column_names():
     picked, _ = finder.rows_for("Pump maker balance total current assets December 31 2023", table)
     text = extract.tight(extract.part(table, picked))
     assert "($ in millions)\n\nAt December 31: | 2023 | 2022\n-|-|-\nTotal current assets | 32,908 | 29,118" in text
+
+
+def test_a_wide_table_shows_the_columns_the_query_names():
+    wide = "https://registry.test/reports/a-very-long-address-of-a-report-that-nobody-asked-about/"
+    rows = "".join(f"<tr><td>Pump {n}</td><td>10{i}</td><td>{wide}{i}</td><td>Mark {i}</td></tr>" for i, n in enumerate(("alpha", "beta", "gamma")))
+    doc = extract.parse_html(f"<h1>Registry</h1><table><tr><th>Name</th><th>Number</th><th>Source</th><th>Contact</th></tr>{rows}</table>", "https://registry.test/")
+    table = next(s for s in doc.slices if s.kind == "table")
+    picks = [i for i, x in enumerate(extract.pieces(table)) if "Pump alpha" in x or "Pump beta" in x]
+    cols = extract.named_columns("registry pump alpha beta number", table, picks)
+    assert cols == [0, 1] and extract.named_columns("registry pump alpha beta", table, picks) is None
+    text = extract.open_focus(doc, extract.focus_id([(table.id, picks)], cols) + ".")
+    assert "Name | Number\n-|-\nPump alpha | 100\nPump beta | 101" in text and "registry.test" not in text
+    assert "Contact" in extract.open_focus(doc, extract.focus_id([(table.id, picks)]) + ".")
+    assert extract.columns("t1~2/0-1,9.") == {0, 1, 9} and extract.columns("t1~2/x") is None and extract.columns("t1~2.") is None
+
+
+def test_captions_and_cross_references_lose_what_says_nothing():
+    assert extract.CAPTION.match("46 Consolidated Balance Sheet Pump Makers Corporation and Subsidiary Companies")[1] == "Consolidated Balance Sheet"
+    assert not extract.CAPTION.match("Balance of trade by country and its subsidiaries") and not extract.CAPTION.match("Consolidated Balance Sheet")
+    assert extract.CROSS.sub("", "a Last-Modified header field (Section 8.8.2 of [HTTP]), caches (in Section 3) may") == "a Last-Modified header field, caches (in Section 3) may"

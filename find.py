@@ -408,8 +408,9 @@ def focus(query, doc, ranked, role=False, brief=False):
     if fits and not role:
         worth, s, rows = max(fits, key=lambda x: x[0])
         if rows and (ranked[0].kind == "table" or worth > 1.9):
-            ref = extract.focus_id([(s.id, rows)]) + end
-            return {"slice_id": ref, "kind": "table", "title": "Rows" if brief else clip(s.title), "tokens": extract.tokens(extract.open_focus(doc, ref))}
+            cols = extract.named_columns(query, s, rows) if brief else None
+            ref = extract.focus_id([(s.id, rows)], cols) + end
+            return {"slice_id": ref, "kind": "table", "title": ("Rows, some columns" if cols else "Rows") if brief else clip(s.title), "tokens": extract.tokens(extract.open_focus(doc, ref))}
     units = windows(doc, SENTENCE if brief else WINDOW)
     if not units:
         return None

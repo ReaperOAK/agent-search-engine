@@ -836,16 +836,35 @@ def label_of(line):
     return next((c.strip() for c in line.split("|")[1:-1] if re.search(r"[A-Za-z]{3}", c)), "")
 
 
-def filled(head, rows):
-    """The column names and rows without the columns that are empty in every one of these rows."""
+def filled(head, rows, cols=None):
+    """The column names and rows without the columns that are empty in every one of these rows, and only those of `cols` if given."""
     grid = [[c.strip() for c in x.strip()[1:-1].split("|")] for x in head + rows]
     if not rows or len({len(x) for x in grid}) > 1 or any("\\|" in x for x in head + rows):
         return head + rows
-    keep = [k for k in range(len(grid[0])) if any(x[k] for x in grid[len(head):])]
+    keep = [k for k in range(len(grid[0])) if any(x[k] for x in grid[len(head):]) and (cols is None or k in cols)]
     return ["| " + " | ".join(x[k] for k in keep) + " |" for x in grid] if keep and len(keep) < len(grid[0]) else head + rows
 
 
-def part(s, picks, links=False):
+def named_columns(query, s, picks):
+    """The columns of a wide table that the query names, with the label's own. None when that would leave out little."""
+    all_ = pieces(s)
+    names, rows = [x for x in all_[:table_head(all_)] if x.startswith("|")], [all_[i] for i in picks]
+    grid = [[c.strip() for c in x.strip()[1:-1].split("|")] for x in names[:1] + rows]
+    if not rows or len({len(x) for x in grid}) > 1 or any("\\|" in x for x in names + rows):
+        return None
+    words = lambda x: set(re.findall(r"[a-z0-9]+", x.lower()))
+    asked = {k for k, x in enumerate(grid[0]) if re.search(r"[A-Za-z]{3}", x) and words(x) <= words(query)}
+    labels = {next((k for k, c in enumerate(x) if re.search(r"[A-Za-z]{3}", c)), 0) for x in grid[1:]}
+    left = [k for k in range(len(grid[0])) if k not in asked | labels]
+    return sorted(asked | labels) if asked - labels and sum(len(x[k]) for x in grid for k in left) > 4 * WIDE else None
+
+
+WIDE = 25  # tokens that unnamed columns must cost before we leave them out
+CAPTION = re.compile(r"^(?:\d{1,3} )?((?:consolidated )?(?:balance sheets?|(?:income )?statements?(?: of (?:[a-z]+ ){0,4}[a-z]+?)?)) (?:[A-Z][\w&.,'-]* ){1,8}(?i:and (?:its )?(?:consolidated )?subsidiar\w+(?: companies)?)$", re.I)
+CROSS = re.compile(r" \((?:see )?Sections? \d[\d.]*(?: of \[[\w-]+\])?\)")
+
+
+def part(s, picks, links=False, cols=None):
     """The chosen pieces word for word, in order. A table keeps its title and column names."""
     all_, picks = pieces(s), set(picks)
     if picks.issuperset(range(len(all_))):
@@ -857,7 +876,8 @@ def part(s, picks, links=False):
         if len(names) > 2 and len(unit := full(names[0])) == 1 and len(full(names[2])) > 2:  # "in millions" belongs above the column names
             lead, names = lead + unit, [names[2], names[1], *names[3:]]
         lead = [y for x in map(functools.partial(LINK.sub, r"\1"), lead) if (y := ENDS.split(x)[0] if len(x) > 120 else x) and not (len(y) > 80 and y.endswith(".") and not UNITS.search(y))]  # a long sentence is the text above, not a title
-        text = "\n".join([*lead, "", *filled(names, rows)]).strip()
+        lead = [m[1] if (m := CAPTION.match(x)) else x for x in lead]  # the page number and the company around the name of a statement
+        text = "\n".join([*lead, "", *filled(names, rows, cols)]).strip()
         flat = squash(re.sub(r"\|(?: ?:?-+:? ?\|)*", " ", text))  # what a reader sees when the cells run together
         return s.content if is_order(text) or is_order(flat) else text  # leaving out rows, columns or sentences must not make a new order
     out, last = [], None
@@ -874,8 +894,8 @@ def is_short(doc):
     return sum(tokens(s.content) for s in doc.slices) < 450
 
 
-def focus_id(picks):
-    """An ID that says which pieces of which slices it holds, so /open needs no memory of /inspect: s3~0-4,9+t7~2"""
+def focus_id(picks, cols=None):
+    """An ID that says which pieces of which slices it holds, so /open needs no memory of /inspect: s3~0-4,9+t7~2, and t7~2/0,3 for two columns of a table"""
     def spans(p):
         runs = []
         for i in sorted(set(p)):
@@ -884,7 +904,7 @@ def focus_id(picks):
             else:
                 runs.append([i, i])
         return ",".join(f"{a}-{b}" if b > a else str(a) for a, b in runs)
-    return "+".join(f"{s}~{spans(p)}" for s, p in picks)
+    return "+".join(f"{s}~{spans(p)}" for s, p in picks) + (f"/{spans(cols)}" if cols else "")
 
 
 def held(slice_id):
@@ -892,13 +912,21 @@ def held(slice_id):
     out = []
     if len(slice_id) > 1000:  # ours are far shorter
         return None
-    for ref in slice_id.removesuffix(".").split("+"):
+    for ref in slice_id.removesuffix(".").partition("/")[0].split("+"):
         name, _, spans = ref.partition("~")
         if not re.fullmatch(r"\d{1,6}(?:-\d{1,6})?(?:,\d{1,6}(?:-\d{1,6})?)*", spans):
             return None
         ends = [[int(x) for x in span.split("-")] for span in spans.split(",")]
         out.append((name, ends))
     return out
+
+
+def columns(slice_id):
+    """The columns a focus ID names, or None for all of them."""
+    spans = slice_id.removesuffix(".").partition("/")[2]
+    if not re.fullmatch(r"\d{1,3}(?:-\d{1,3})?(?:,\d{1,3}(?:-\d{1,3})?){0,40}", spans):
+        return None
+    return {k for span in spans.split(",") for a, _, b in [span.partition("-")] for k in range(int(a), int(b or a) + 1)}
 
 
 def picked(s, ends):
@@ -936,7 +964,7 @@ def open_focus(doc, slice_id):
     for name, ends in refs:
         s = by_id[name]
         *above, head = s.title.split(": ")[0].split(" > ")
-        text, head = part(s, picked(s, ends), short), " > ".join([x for x in above if x not in (doc.title, title) and not re.match(r"\d", x)] + [head])  # the page's own title and "4.2." add nothing to "4.2.2."
+        text, head = part(s, picked(s, ends), short, columns(slice_id)), " > ".join([x for x in above if x not in (doc.title, title) and not re.match(r"\d", x)] + [head])  # the page's own title and "4.2." add nothing to "4.2.2."
         if s.kind == "table" and out and text.split("\n")[0] in out[-1]:  # the line above a table is also its title
             text = text.partition("\n")[2].strip()
         if known and not out:
@@ -945,6 +973,8 @@ def open_focus(doc, slice_id):
         out.append(tight(text) if s.kind == "table" else text if text.startswith("## ") or head in (last, doc.title) else f"## {head}\n{text}")
         last = head
     text = "\n\n".join(out)
+    if known and not is_order(plain := CROSS.sub("", text)):  # without its link, "(Section 8.8.2 of [HTTP])" leads nowhere
+        text = plain
     if known or re.fullmatch(r"[\w.-]*\d[\w.-]*|Document", title):  # a file name says nothing
         return text
     return text if re.split(r" [|\u2013\u2014-] ", title)[0].lower() in text.lower() else f"# {title}\n\n{text}"  # a piece on its own must say what it is about
