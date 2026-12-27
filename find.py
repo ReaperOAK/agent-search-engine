@@ -473,7 +473,7 @@ def focus(query, doc, ranked, role=False, brief=False):
         seen |= has[i]
     ref, first = extract.focus_id(list(picks.items())) + end, next(s for s in doc.slices if s.id == next(iter(picks)))
     heading = first.title.split(": ")[0].split(" > ")[-1]
-    return {"slice_id": ref, "kind": "section", "title": f"Section {number[1]}" if brief and (number := re.match(r"(\d+(?:\.\d+)+)\.? ", heading)) else clip(heading), "tokens": extract.tokens(extract.open_focus(doc, ref))}
+    return {"slice_id": ref, "kind": "section", "title": number[1] if brief and (number := re.match(r"(\d+(?:\.\d+)+)\.? ", heading)) else clip(heading), "tokens": extract.tokens(extract.open_focus(doc, ref))}
 
 
 # ---------- web search ----------

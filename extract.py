@@ -856,12 +856,19 @@ def named_columns(query, s, picks):
     asked = {k for k, x in enumerate(grid[0]) if re.search(r"[A-Za-z]{3}", x) and words(x) <= words(query)}
     labels = {next((k for k, c in enumerate(x) if re.search(r"[A-Za-z]{3}", c)), 0) for x in grid[1:]}
     left = [k for k in range(len(grid[0])) if k not in asked | labels]
+    if any(len(x) > 3 or x.isdigit() for k in left for x in words(grid[0][k]) & words(query)):  # "population change" may mean "Population as of 2016" too
+        return None
     return sorted(asked | labels) if asked - labels and sum(len(x[k]) for x in grid for k in left) > 4 * WIDE else None
 
 
 WIDE = 25  # tokens that unnamed columns must cost before we leave them out
 CAPTION = re.compile(r"^(?:\d{1,3} )?((?:consolidated )?(?:balance sheets?|(?:income )?statements?(?: of (?:[a-z]+ ){0,4}[a-z]+?)?)) (?:[A-Z][\w&.,'-]* ){1,8}(?i:and (?:its )?(?:consolidated )?subsidiar\w+(?: companies)?)$", re.I)
 CROSS = re.compile(r" \((?:see )?Sections? \d[\d.]*(?: of \[[\w-]+\])?\)")
+
+
+def reads_as_order(text):
+    """Whether a text we shortened gives an order, as written or as a reader sees it when lines and cells run together."""
+    return is_order(text) or is_order(squash(re.sub(r"\|(?: ?:?-+:? ?\|)*", " ", text)))
 
 
 def part(s, picks, links=False, cols=None):
@@ -878,16 +885,15 @@ def part(s, picks, links=False, cols=None):
         lead = [y for x in map(functools.partial(LINK.sub, r"\1"), lead) if (y := ENDS.split(x)[0] if len(x) > 120 else x) and not (len(y) > 80 and y.endswith(".") and not UNITS.search(y))]  # a long sentence is the text above, not a title
         lead = [m[1] if (m := CAPTION.match(x)) else x for x in lead]  # the page number and the company around the name of a statement
         text = "\n".join([*lead, "", *filled(names, rows, cols)]).strip()
-        flat = squash(re.sub(r"\|(?: ?:?-+:? ?\|)*", " ", text))  # what a reader sees when the cells run together
-        return s.content if is_order(text) or is_order(flat) else text  # leaving out rows, columns or sentences must not make a new order
+        return s.content if reads_as_order(text) else text  # leaving out rows, columns or sentences must not make a new order
     out, last = [], None
     for i in sorted(picks):
         if i < len(all_):
-            out.append((" " if last == i - 1 else "\n[...]\n" if last is not None else "") + LINK.sub(r"\1", all_[i]))
+            out.append((" " if last == i - 1 else "\n\u2026\n" if last is not None else "") + LINK.sub(r"\1", all_[i]))
             last = i
     text = "".join(out)
     # a quoted attack keeps its quote marks, and leaving sentences out must not make a new order
-    return LINK.sub(r"\1", s.content) if is_order(text) else text
+    return LINK.sub(r"\1", s.content) if reads_as_order(text) else text
 
 
 def is_short(doc):
@@ -973,11 +979,13 @@ def open_focus(doc, slice_id):
         out.append(tight(text) if s.kind == "table" else text if text.startswith("## ") or head in (last, doc.title) else f"## {head}\n{text}")
         last = head
     text = "\n\n".join(out)
-    if known and not is_order(plain := CROSS.sub("", text)):  # without its link, "(Section 8.8.2 of [HTTP])" leads nowhere
+    if known and not reads_as_order(plain := CROSS.sub("", text)):  # without its link, "(Section 8.8.2 of [HTTP])" leads nowhere
         text = plain
     if known or re.fullmatch(r"[\w.-]*\d[\w.-]*|Document", title):  # a file name says nothing
         return text
-    return text if re.split(r" [|\u2013\u2014-] ", title)[0].lower() in text.lower() else f"# {title}\n\n{text}"  # a piece on its own must say what it is about
+    name = re.split(r" [|\u2013\u2014-] ", title)[0]
+    title = name if re.fullmatch(r"[A-Z]{2,8} \d{1,6}", name) else title  # "PEP 594" says which one, and the search result gave the rest
+    return text if name.lower() in text.lower() else f"# {title}\n\n{text}"  # a piece on its own must say what it is about
 
 
 def parse_pdf(data, url):
