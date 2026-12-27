@@ -959,8 +959,9 @@ def tight(text):
     return "\n".join(out)
 
 
-def long_words(text):
-    return set(re.findall(r"[^\W_]{4,}", text.lower()))
+def telling(text):
+    """The words of a caption that say something; "not" does."""
+    return set(re.findall(r"[^\W_]+", text.lower())) - {"a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"}
 
 
 def open_focus(doc, slice_id):
@@ -978,7 +979,7 @@ def open_focus(doc, slice_id):
         if s.kind == "table" and out and text.split("\n")[0] in out[-1]:  # the line above a table is also its title
             text = text.partition("\n")[2].strip()
         caption, _, table = text.partition("\n\n")
-        if known and s.kind == "table" and "|" not in caption and table.startswith("|") and long_words(caption) <= long_words(doc.title + " " + table.split("\n")[0]):
+        if known and s.kind == "table" and "|" not in caption and table.startswith("|") and telling(caption) <= telling(doc.title + " " + table.split("\n")[0]) and not reads_as_order("\n\n".join([*out, table])):
             text = table  # "Population by state" over a column "Population" and a column "State"
         if known and not out:
             text = text.removeprefix(f"## {head.split(' > ')[-1]}\n") or text

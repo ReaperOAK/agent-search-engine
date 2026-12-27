@@ -772,6 +772,16 @@ def one_of_each(found):
     return kept
 
 
+def second_voice(found):
+    """When one publisher fills the whole reply, the last place goes to the reference page with the very title asked for, if it is close."""
+    owner = lambda r: ".".join((urlsplit(r["url"]).hostname or "").split(".")[-2:])
+    if len(found) > RESULTS and len({owner(r) for r in found[:RESULTS]}) == 1:
+        other = next((r for r in found[RESULTS:] if r.get("exact") and owner(r) != owner(found[0]) and r["score"] > found[RESULTS - 1]["score"] - 0.4), None)
+        if other:
+            return [*found[:RESULTS - 1], other, *(r for r in found[RESULTS - 1:] if r is not other)]
+    return found
+
+
 async def find(fetcher, query, role=None, freshness=None, source=None, account=None):
     started, days = time.monotonic(), (freshness or {}).get("max_age_days")
     hint, wants = role_terms(role)
@@ -922,7 +932,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if query.isascii() and re.match(r"/(?!en\b)[a-z]{2}(?:-[a-z]{2,4})?/", urlsplit(r["url"]).path, re.I) and re.search(r"[^\x00-\u024f\u2000-\u2fff]{3}", r["title"]):
             r["score"] -= 0.6  # a translation
         r["first_hand"], r["grams"] = bool(first and not spam), grams[i]
-    found = one_of_each(sorted(found, key=lambda r: -r["score"]))
+    found = second_voice(one_of_each(sorted(found, key=lambda r: -r["score"])))
     if found[0].get("primary"):  # the source itself: copies and retellings add nothing but reading
         found = [r for r in found if r.get("primary") or sources.at_home(r["url"], query) or urlsplit(r["url"]).hostname == urlsplit(found[0]["url"]).hostname]
         if found[0].get("alone"):  # exactly the page asked for, by number, date or name: its neighbours on that site are not the answer

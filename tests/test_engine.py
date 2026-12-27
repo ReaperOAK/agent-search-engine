@@ -1574,9 +1574,19 @@ def test_a_caption_that_the_columns_repeat_is_left_out():
     ref = lambda s: extract.focus_id([(s.id, [i for i, x in enumerate(extract.pieces(s)) if "North" in x])]) + "."
     assert extract.open_focus(doc, ref(doc.slices[0])) == "Pier | Population\n-|-\nNorth | 30"
     assert extract.open_focus(doc, ref(doc.slices[1])).startswith("Boats by pier")
+    doc.slices = [extract.Slice("t1", "table", "x", "Pier, not population\n" + rows)]
+    assert "not population" in extract.open_focus(doc, ref(doc.slices[0]))
 
 
 def test_a_long_case_name_gets_its_short_form():
     assert sources.short_name("Pump Makers v. Doe") == "Pump Makers v. Doe"
     assert sources.short_name("North Harbour State Board of Public Education v. Doe") == "Doe"
     assert sources.short_name("United States v. North Harbour Pump Makers and Sons") == "North Harbour Pump Makers and Sons"
+
+
+def test_one_publisher_does_not_fill_the_whole_reply():
+    page = lambda host, score, **more: {"url": f"https://{host}/{score}", "score": score, **more}
+    own = [page("news.maker.test", 2.1), page("www.maker.test", 2.0), page("maker.test", 1.9), page("maker.test", 1.8)]
+    urls = lambda found: [r["url"].split("/")[2] for r in finder.second_voice(found)[:3]]
+    assert urls([*own, page("reference.test", 1.7, exact=True)]) == ["news.maker.test", "www.maker.test", "reference.test"]
+    assert urls([*own, page("reference.test", 1.7)]) == urls([*own, page("reference.test", 0.9, exact=True)]) == ["news.maker.test", "www.maker.test", "maker.test"]
