@@ -894,7 +894,8 @@ def part(s, picks, links=False, cols=None):
     out, last = [], None
     for i in sorted(picks):
         if i < len(all_):
-            out.append((" " if last == i - 1 else "\n\u2026\n" if last is not None else "") + LINK.sub(r"\1", all_[i]))
+            gap = "\n\u2026" if re.match(r"\w", all_[i]) else "\n\u2026\n"  # a list item or a heading keeps its own line
+            out.append((" " if last == i - 1 else gap if last is not None else "") + LINK.sub(r"\1", all_[i]))
             last = i
     text = "".join(out)
     # a quoted attack keeps its quote marks, and leaving sentences out must not make a new order

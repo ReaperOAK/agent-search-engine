@@ -1619,3 +1619,12 @@ def test_a_section_number_is_given_only_when_the_question_asks_for_the_section()
                              + "".join(f"<h2>{n}.1. Ladder {n}</h2><p>{'A ladder is stored flat and dry. ' * 60}</p>" for n in range(5, 9)), "https://x.test/")
     title = lambda q: finder.focus(q, doc, finder.rank_slices(q, doc.slices, 6), brief=True)["title"]
     assert title("RFC 9999 valve opens at which pressure") == "" and title("RFC 9999 section on which pressure opens a valve") == "4.2"
+
+
+def test_left_out_text_is_marked_and_a_list_item_keeps_its_own_line():
+    doc = extract.parse_html("<title>Pumps</title><h1>Pumps</h1><p>The first pump was red. It was sold in 1911. The second pump was blue.</p><ul><li>Valve one</li><li>Valve two</li></ul>", "https://x.test/")
+    s = doc.slices[0]
+    all_ = extract.pieces(s)
+    at = lambda t: next(i for i, x in enumerate(all_) if t in x)
+    assert extract.part(s, [at("first"), at("second")], False).endswith("The first pump was red.\n\u2026The second pump was blue.")
+    assert "\n\u2026\n- Valve two" in extract.part(s, [at("first"), at("Valve two")], False)
