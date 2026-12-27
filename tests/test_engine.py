@@ -970,6 +970,7 @@ def test_an_order_above_down_or_quoted_in_a_table():
 
 def test_a_source_the_question_names_is_not_introduced_again():
     assert finder.names("RFC 9111 heuristic freshness", "RFC 9111: HTTP Caching") and finder.names("Brown v. Board, 347 U.S. 483 (1954) holding", "BROWN et al.")
+    assert finder.names("IANA HTTP status code registry too early", "Hypertext Transfer Protocol (HTTP) Status Code Registry")
     assert not finder.names("accepted Python proposal on dead batteries", "PEP 594 \u2013 Removing dead batteries")
     doc = extract.parse_html("<title>Pump guide</title><h1>Pump guide</h1><h2>Care</h2><p>Clean the filter every week.</p>" + "<h2>Other</h2><p>Hoses last for years in the shade and need no oil at all.</p>" * 40, "https://pumps.test/")
     s = next(s for s in doc.slices if "filter" in s.content)

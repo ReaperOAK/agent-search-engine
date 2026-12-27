@@ -388,6 +388,7 @@ def clip(title):
 
 def names(query, title):
     """Whether the question already names the page: by citation, by number, or by the first part of its title."""
+    title = re.sub(r"\b(?:[A-Z][\w-]{1,20} ){2,6}\(([A-Z]{2,8})\)", r"\1", title[:200])  # "Hypertext Transfer Protocol (HTTP)" is asked for as HTTP
     return bool(CITATION.search(query)) or re.split(r": | [|\u2013\u2014-] ", title)[0].lower() in query.lower()
 
 
