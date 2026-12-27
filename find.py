@@ -684,6 +684,15 @@ def tools_in(query):
     return words[:2] if MANUAL.search(query) else []
 
 
+FRONT = re.compile(r"/(?:(?:[a-z]{2}(?:[-_][a-z]{2})?|home|index|main)/)?", re.I)  # "/en/" is still the front page
+
+
+def at_home(url, host, folder):
+    """Is this page on the thing's own site, and not where anyone can write?"""
+    at = urlsplit(url)
+    return f".{(at.hostname or '').lower()}".endswith("." + host) and at.path.startswith(folder) and not sources.OPEN_TO_ALL.search(url)
+
+
 async def official(fetcher, query, days):
     """Pages from the site of the thing itself, such as a bridge, a museum or a program. Its encyclopedia page names that site."""
     async def one(name, tool=False):
@@ -693,12 +702,12 @@ async def official(fetcher, query, days):
             if site:
                 break
         host = re.sub(r"^www\.", "", (urlsplit(site[1]).hostname or "").lower()) if site else ""
-        folder = re.sub(r"[^/]*\.[^/]*$", "", urlsplit(site[1]).path).rstrip("/") + "/" if site else "/"  # "host.org/projects/pump": the neighbours belong to others
-        folder = folder if folder.count("/") > 2 else "/"  # "/en/" is still the front page
+        folder = re.sub(r"[^/]*\.(?:html?|php|aspx?|jsp)$", "", urlsplit(site[1]).path, flags=re.I).rstrip("/") + "/" if site else "/"  # "host.org/pump": the neighbours belong to others
+        folder = "/" if FRONT.fullmatch(folder) else folder
         if not host or SHARED_HOSTS.search(host) or JUNK_HOSTS.search(host) or HOSTING.search(host) or sources.OPEN_TO_ALL.search(site[1]):
             return []  # anyone can have a page there
-        return [r | {"own": name} | ({"tool": True} if tool else {}) for r in await tavily(fetcher.client, query, days, 6, (host,), "basic")
-                if ("." + (urlsplit(r["url"]).hostname or "").lower()).endswith("." + host) and urlsplit(r["url"]).path.startswith(folder) and not sources.OPEN_TO_ALL.search(r["url"])]
+        return [r | {"own": name, "home": (host, folder)} | ({"tool": True} if tool else {}) for r in await tavily(fetcher.client, query, days, 6, (host,), "basic")
+                if at_home(r["url"], host, folder)]
     got = await asyncio.gather(*(one(n) for n in titles_in(query)), *(one(n, True) for n in tools_in(query)), return_exceptions=True)
     return next((g for g in got if isinstance(g, list) and g), [])
 
@@ -815,6 +824,8 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
             return
         r["status"], r["final"] = page.status, page.url
         r["final"] = own_address(page, versions)
+        if r.get("home") and not (at_home(page.url, *r["home"]) and at_home(r["final"], *r["home"])):  # it led somewhere else
+            r.pop("own"), r.pop("tool", None)
         if page.status != 200 or "html" not in page.ctype or len(page.body) > 3_000_000:
             return
         if is_login_wall(page):

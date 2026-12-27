@@ -772,7 +772,7 @@ def test_the_official_site_comes_from_the_encyclopedia_page(monkeypatch):
     monkeypatch.setattr(finder, "tavily", search)
     pages = Saved({"https://en.wikipedia.org/wiki/Tower_Road": '<table><tr><th scope="row">Website</th><td><a href="https://www.towerroad.test/en">site</a></td></tr></table>'})
     pages.client = None
-    assert asyncio.run(finder.official(pages, "Tower Road opening year", None)) == [{"url": "https://towerroad.test/history", "own": "Tower Road"}]
+    assert asyncio.run(finder.official(pages, "Tower Road opening year", None)) == [{"url": "https://towerroad.test/history", "own": "Tower Road", "home": ("towerroad.test", "/")}]
     assert asked == [("towerroad.test",)] and asyncio.run(finder.official(pages, "Quiet Lane opening year", None)) == []
 
 
@@ -1681,7 +1681,26 @@ def test_only_the_folder_of_a_program_on_a_shared_site_is_its_own(monkeypatch):
         pages.client = None
         return [r["url"] for r in asyncio.run(finder.official(pages, "pump manual", None))]
     assert own("tools.test/projects/pump/index.html") == ["https://tools.test/projects/pump/manual"]
+    assert own("tools.test/pump") == []  # a folder of one step can be one of many too
     assert len(own("tools.test/en/")) == 2 and own("pump.sourceforge.net/") == []
+
+
+def test_a_page_that_leads_away_from_the_official_site_loses_its_bonus(monkeypatch):
+    page = "<title>Tower Road</title><h1>Tower Road</h1><p>Tower Road opened in 1931 and is 40 metres high.</p>"
+    old, new = "https://towerroad.test/history", "https://parked.test/history"
+    async def search(client, query, days=None, n=8, domains=(), depth="advanced"):
+        return []
+    async def own(fetcher, query, days):
+        return [{"url": old, "title": "Tower Road", "date": None, "text": "", "base": 0.5, "own": "Tower Road", "home": ("towerroad.test", "/")}]
+    monkeypatch.setattr(finder, "tavily", search)
+    monkeypatch.setattr(finder, "official", own)
+    monkeypatch.setattr(finder, "work", lambda job, *a: asyncio.to_thread(job, *a))
+    monkeypatch.setattr(finder.sources, "CONNECTORS", ())
+    def trust(served):
+        pages = Saved({old: served})
+        pages.client = None
+        return next(r["trust"] for r in asyncio.run(finder.find(pages, "Tower Road opening year")) if "history" in r["url"])
+    assert trust(page) > trust((new, page))
 
 
 @pytest.mark.parametrize("url", ["https://lists.gnu.org/archive/html/x", "https://www.postgresql.org/message-id/abc", "https://mail.python.org/mailman3/lists/x", "https://curl.se/mail/lib-2024/1.html", "https://www.postgresql.org/list/pgsql-general/"])
