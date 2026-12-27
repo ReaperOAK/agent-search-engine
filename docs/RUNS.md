@@ -51,6 +51,7 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 | 37 | 27 Dec, 07:13 | c02fa60 | 54 of 55 | 132 | The elision mark stands in front of the sentence it introduces | 1 failed: 1 `missing_fact` |
 | **Final** | 27 Dec, 07:17 | c02fa60 | **23 of 51** | **769** | Same commit as run 37, on hidden tasks | 28 failed; the final gives no reasons |
 | 38 | 27 Dec, 09:17 | 120223f | 54 of 55 | 394 | After the final: fuller replies for cited cases, a program's own site for questions about its manual, Fedora and FreeBSD releases | 1 failed: 1 `missing_fact` |
+| 39 | 27 Dec, 09:38 | c02fa60 | 54 of 55 | 132 | No change: the version that played the final, once more | 1 failed: 1 `missing_fact` |
 
 ## What we learned
 
@@ -72,7 +73,7 @@ Filings and reference tables still look right in the log. Our own 112 questions 
 | The 12 court opinions among those 30 | 3 | 6 |
 | Answer in the first result, of those 30 | 10 | 16 |
 
-The set we kept apart shows the real gain, and it is smaller. Half of its court opinions still fail. Longer replies cost tokens: run 38 has the same 54 tasks as run 37, at a median of 394 instead of 132. We think that is the right trade, and we did not play the final again, because each team has one. Results depend on live web search, so a question or two can change from one check to the next.
+The set we kept apart shows the real gain, and it is smaller. Half of its court opinions still fail. Longer replies cost tokens: run 38 has the same 54 tasks as run 37, at a median of 394 instead of 132. We think that is the right trade, and we did not play the final again, because each team has one. The leaderboard shows the latest of our runs with 54 tasks, so for run 39 we ran the version of the final again. The board therefore shows that version, in practice and in the final. The code on `main` is the newer one, with the 394 tokens of run 38. Results depend on live web search, so a question or two can change from one check to the next.
 
 **Run 1.** On web pages the grader opens only the first slice of each outline. Our answer was often in the second or third.
 

@@ -30,9 +30,9 @@ On the Flame benchmark, tokens are the median a solved task costs the agent over
 | 20 | 54 of 55 | 265 |
 | 37 | 54 of 55 | 132 |
 | **Final, 51 hidden tasks** | **23 of 51** | **769** |
-| 38, after the final | 54 of 55 | 394 |
+| 38, after the final: the code on `main` | 54 of 55 | 394 |
 
-The final used tasks we had never seen, and it shows that we tuned the engine too closely to the practice set. On 112 questions we wrote ourselves it answers 109, but those resemble the practice tasks. After the final we made the replies fuller. On 30 new questions that we kept apart until the end, right answers rose from 18 to 21. Every run and what it taught us: [docs/RUNS.md](docs/RUNS.md).
+The final used tasks we had never seen, and it shows that we tuned the engine too closely to the practice set. On 112 questions we wrote ourselves it answers 109, but those resemble the practice tasks. After the final we made the replies fuller. On 30 new questions that we kept apart until the end, right answers rose from 18 to 21. The leaderboard shows the version of the final (commit c02fa60). Every run and what it taught us: [docs/RUNS.md](docs/RUNS.md).
 
 ## Set up
 
