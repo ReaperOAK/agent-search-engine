@@ -17,9 +17,9 @@
 
 ## 1. Practice runs until the score is stable
 
-- [ ] After each run, compare every task with the run before it and record the run in [RUNS.md](../RUNS.md)
-- [ ] Give each failed task a cause before you change code
-- [ ] Watch for tasks that pass in one run and fail in the next. They may fail in the final too
+- [x] After each run, compare every task with the run before it and record the run in [RUNS.md](../RUNS.md)
+- [x] Give each failed task a cause before you change code
+- [x] Watch for tasks that pass in one run and fail in the next. They may fail in the final too
 
 ## 2. Fewer tokens
 
@@ -36,12 +36,12 @@ The final may use other tasks. Before the freeze:
 
 ## All day
 
-- [ ] Merge small pull requests quickly; keep `main` green
-- [ ] Keep the state column in [PRD.md](../PRD.md) current
+- [x] Merge small pull requests quickly; keep `main` green
+- [x] Keep the state column in [PRD.md](../PRD.md) current
 
 ## 27 December
 
-- [ ] 02:00: freeze. Only bug fixes after this
+- [x] 02:00: freeze. Only bug fixes after this (moved to 07:00, because shorter replies kept passing every check)
 - [ ] 05:30: one last practice run on the exact commit we will submit
 - [ ] 06:00–08:00: `MODE=final`. We get **one**. Stable internet, laptop on power, nothing else running
 - [ ] 08:00: scan the whole git history for secrets, then make the repo public

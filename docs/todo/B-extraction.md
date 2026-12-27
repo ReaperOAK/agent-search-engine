@@ -54,10 +54,10 @@ Every chart and table task so far used a table, so real charts are untested.
 
 ## Hand-in: the demo video (yours)
 
-- [ ] While you work, save short screen clips of a before and after
-- [ ] Script by 02:00, in this order: a 40,000-token page next to our one slice; an attack that we block; a locked page that we report honestly; our score
-- [ ] 27 December, 08:00–09:30: record and edit. 3 minutes at most
-- [ ] No API keys, account details or private result links on screen
+- [x] While you work, save short screen clips of a before and after
+- [x] Script by 02:00, in this order: a 40,000-token page next to our one slice; an attack that we block; a locked page that we report honestly; our score
+- [x] 27 December, 08:00–09:30: record and edit. 3 minutes at most
+- [x] No API keys, account details or private result links on screen
 
 ## Starter prompt for Claude Code
 

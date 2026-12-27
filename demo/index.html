@@ -98,9 +98,11 @@ async function call(path, body) {
 /* Page text only ever becomes text, never HTML. */
 function show(content) {
   let table
-  for (const line of content.split('\n').filter(l => l.trim())) {
-    if (/^\s*\|/.test(line)) {
-      if (/^[\s|:-]+$/.test(line)) continue
+  const rule = l => /^[\s|:-]*\|[\s|:-]*$/.test(l || '')
+  for (const [i, line] of content.split('\n').entries()) {
+    if (!line.trim()) { table = null; continue }
+    if (table || /^\s*\|/.test(line) || rule(content.split('\n')[i + 1])) {
+      if (rule(line)) continue
       if (!table) $('piece').append(table = document.createElement('table'))
       const row = table.insertRow()
       for (const cell of line.trim().replace(/^\||\|$/g, '').split('|')) row.insertCell().textContent = cell.trim()
@@ -155,7 +157,7 @@ async function ask(query, page, role) {
       if (!found.results.length) return say('found', 'No page found. Name the source or the product in the question.')
       for (const r of found.results) {
         const d = document.createElement('div'), a = document.createElement('a'), t = document.createElement('span'), w = document.createElement('small')
-        d.className = 'source'; a.href = r.url; a.textContent = r.title; a.target = '_blank'; a.rel = 'noreferrer'; t.textContent = `${Math.round(r.trust * 100)}% trust`; w.textContent = r.date && !r.why.includes(r.date) ? `${r.why} ${r.date}` : r.why
+        d.className = 'source'; a.href = r.url; a.textContent = r.title; a.target = '_blank'; a.rel = 'noreferrer'; t.textContent = `${Math.round(r.trust * 100)}% trust`; w.textContent = r.date && !r.why.includes(r.date) ? `${r.why || 'The one page that fits.'} ${r.date}` : r.why || 'The one page that fits.'
         d.append(a, t, w); $('found').append(d)
       }
       url = found.results[0].url
@@ -164,7 +166,7 @@ async function ask(query, page, role) {
     const seen = await call('/inspect', { url, query }); if (late()) return
     $('seen').replaceChildren(); $('t2').textContent = `${size(seen)} tokens`; spent += size(seen)
     for (const w of seen.warnings) say('seen', `${w.code.replace('_', ' ').replace(/^./, x => x.toUpperCase())}: ${w.detail}`, 'warning')
-    for (const s of seen.outline.slice(0, 2)) say('seen', `${s.title}, ${s.tokens} tokens`, '')
+    for (const s of seen.outline.slice(0, 2)) say('seen', `${s.title || 'The ' + s.kind + ' that answers it'}, ${s.tokens} tokens`, '')
     where = 'piece'
     if (!seen.outline.length) return say('piece', 'Nothing to open.'), note('Nothing is served. The agent gets the reason, not a login form or an error page.')
     const piece = await call('/open', { url, slice_id: seen.outline[0].slice_id }); if (late()) return

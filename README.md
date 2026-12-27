@@ -19,6 +19,19 @@ flowchart LR
     I --- C[Clean, cut into pieces,<br>rank on this laptop]
 ```
 
+## Score
+
+On the Flame benchmark, tokens are the median a solved task costs the agent over all its calls.
+
+| Practice run | Solved | Median tokens |
+| --- | --- | --- |
+| 1 | 12 of 40 | 11,235 |
+| 10 | 54 of 55 | 756 |
+| 20 | 54 of 55 | 265 |
+| 34 | 54 of 55 | 134 |
+
+On 112 questions we wrote ourselves, about other products, companies and cases, it answers 109. Every run and what it taught us: [docs/RUNS.md](docs/RUNS.md).
+
 ## Set up
 
 Needs Python 3.12, Node.js 22 or newer, and Bash (Git Bash on Windows).

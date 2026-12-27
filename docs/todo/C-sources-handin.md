@@ -27,7 +27,7 @@ The final may ask about other products. These return nothing today:
 - [ ] MySQL 5.7 and older return nothing: the day in the lifecycle data is not the day in MySQL's own notes
 - [ ] Redis: the notes also list the release candidates, and the first passage may show one of those with its date (passage choice is in `find.py`, for A)
 - [ ] "Swift" is also a name: "Taylor Swift newest release" leads to the language
-- [ ] A 429 answer stays in the fetcher's cache, so a page we were refused once stays refused (`fetch.py`, for A)
+- [x] A 429 answer no longer stays in the fetcher's cache; the page is asked for once more
 - [ ] Java 8, 9 and 10 return nothing: OpenJDK has no such tag for them, and openjdk.org and oracle.com/java answer our fetcher with 403
 - [ ] Vue works by hand but has no test
 - [ ] For each product, test the newest and the one before it, on two different dates
@@ -66,7 +66,7 @@ python ask.py "newest Go release as of March 1 2025 official Go blog"
 **27 December, 08:00–10:00**
 
 - [x] Write-up, one page (add the final score after the final run): the problem, what we built, three things that surprised us, how we used Produck, our score
-- [ ] Final scores and the diagram in the README
+- [x] Final scores and the diagram in the README
 - [ ] Read everything once as a judge who has never seen the project
 
 ## Starter prompt for Claude Code
