@@ -728,6 +728,42 @@ def test_wrong_source_swift_and_redis_lead_to_the_first_release_of_the_series():
     assert ask("previous to newest Redis release as of June 1 2024") == [notes("7.0.0"), notes("7.2.0")]
 
 
+def test_wrong_source_fedora_is_announced_at_either_address():
+    post = "https://fedoramagazine.org/announcing-fedora-{}/".format
+    row = lambda v, day: {"name": v, "releaseDate": day, "isLts": False, "ltsFrom": None, "latest": None}
+    pages = {post("linux-41"): "<title>Fedora Linux 41 is here! - Fedora Magazine</title>", post("linux-40"): "<title>OMG! We're at forty! - Fedora Magazine</title>",
+             post("linux-39"): "<title>Fedora Linux 39 is officially here! - Fedora Magazine</title>", post("38"): "<title>Announcing Fedora Linux 38 - Fedora Magazine</title>"}
+    ask = ask_releases("Fedora Linux", "fedora", [row("41", "2024-10-29"), row("40", "2024-04-23"), row("39", "2023-11-07"), row("38", "2023-04-18")], pages)
+    assert ask("newest Fedora Linux release as of March 1 2025 official release announcement") == [post("linux-41"), post("linux-40")]
+    assert ask("previous to newest Fedora Linux release as of June 1 2024") == [post("linux-39"), post("linux-40")]
+    assert ask("newest Fedora release as of December 1 2023") == [post("linux-39"), post("38")]
+
+
+def test_stale_value_a_first_release_listed_twice_does_not_hide_the_one_before_it():
+    post = "https://www.freebsd.org/releases/{}R/announce/".format
+    row = lambda v, day: {"name": v, "releaseDate": day, "isLts": False, "ltsFrom": None, "latest": None}
+    series = [row("14.2", "2024-12-03"), row("13.4", "2024-09-17"), row("14.1", "2024-06-04"), row("13.3", "2024-03-05"), row("14.0", "2023-11-20"), row("14", "2023-11-20"), row("13.2", "2023-04-11")]
+    ask = ask_releases("FreeBSD", "freebsd", series, {post(v): f"<title>FreeBSD {v}-RELEASE Announcement | The FreeBSD Project</title>" for v in ("14.2", "14.1", "14.0", "13.4", "13.3", "13.2")})
+    assert ask("newest FreeBSD release as of March 1 2025 official release announcement") == [post("14.2"), post("14.1")]
+    assert ask("previous to newest FreeBSD release as of June 1 2024") == [post("13.3"), post("14.0")]  # 14 and 14.0 are one release
+    assert ask("newest FreeBSD 13.x release as of June 1 2024") == [post("13.3"), post("13.2")]
+    assert ask("FreeBSD 14.0 release announcement") == ask("FreeBSD 14 release announcement") == [post("14.0")]
+
+
+def test_wrong_source_blender_notes_are_on_the_site_that_lets_us_read():
+    notes, refused = "https://developer.blender.org/docs/release_notes/{}/".format, "https://www.blender.org/download/releases/{}/".format
+    row = lambda v, day, lts=False: {"name": v, "releaseDate": day, "isLts": lts, "ltsFrom": None, "latest": {"name": f"{v}.3", "link": refused(v.replace(".", "-"))}}
+    series = [row("4.3", "2024-11-19"), row("4.2", "2024-07-16", True), row("4.1", "2024-03-25"), row("4.0", "2023-11-14")]
+    pages = {notes(v): f"<title>Blender {v} Release Notes - Blender Developer Documentation</title>" for v in ("4.3", "4.1", "4.0")} | {notes("4.2"): "<title>Blender 4.2 LTS Release Notes - Blender Developer Documentation</title>"}
+    ask = ask_releases("Blender", "blender", series, pages)
+    assert ask("newest Blender release as of March 1 2025 official release announcement") == [notes("4.3"), notes("4.2")]
+    assert ask("previous to newest Blender release as of June 1 2024") == [notes("4.0"), notes("4.1")]
+    assert ask("newest Blender LTS release as of March 1 2025") == [notes("4.2")]
+    listed = {sources.EOL: json.dumps({"result": [{"name": "blender", "label": "Blender", "aliases": []}]}), sources.EOL + "blender/": json.dumps({"result": {"releases": series}})}
+    first = asyncio.run(sources.releases(Saved(listed | pages), "newest Blender release as of March 1 2025"))[0]
+    assert first["title"] == "Blender 4.3 release notes" and "first release" not in first["why"]  # the page goes on to list the corrective releases
+
+
 def test_a_laureate_is_found_by_birthplace_and_an_organization_is_not_born(monkeypatch):
     def one(name, city, year, gender=None):
         who = {"fullName": {"en": name}, "gender": gender, "birth": {"place": {"city": {"en": city}}}} if gender else {"orgName": {"en": name}, "founded": {"place": {"city": {"en": city}}}}

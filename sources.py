@@ -165,6 +165,9 @@ ANNOUNCED = {
     # the posts state the day. The release notes cover the whole series
     "ubuntu": ["https://ubuntu.com/blog/canonical-releases-ubuntu-{-}-{code}", "https://ubuntu.com/blog/canonical-releases-ubuntu-{-}-lts-{code}", "https://ubuntu.com/blog/ubuntu-{-}-lts-released", "https://documentation.ubuntu.com/release-notes/{v}/"],
     "debian": ["https://www.debian.org/News/{ymd}", "https://chronicles.debian.org/www/News/{ymd}"],  # older news moved to the second address
+    "fedora": ["https://fedoramagazine.org/announcing-fedora-linux-{v}/", "https://fedoramagazine.org/announcing-fedora-{v}/"],
+    "freebsd": ["https://www.freebsd.org/releases/{v}R/announce/", "https://www.freebsd.org/releases/{v}.0R/announce/"],
+    "blender": ["https://developer.blender.org/docs/release_notes/{v}/"],  # www.blender.org refuses us
 }
 # Products the lifecycle data does not list under the name people use. "data" names the entry with the same releases
 UNLISTED = [{"name": "java", "label": "Java", "aliases": ["JDK", "OpenJDK"], "data": "oracle-jdk"}, {"name": "typescript", "label": "TypeScript", "aliases": []}, {"name": "swift", "label": "Swift", "aliases": []}]
@@ -237,7 +240,7 @@ async def releases(fetcher, query):
     series = [r for r in series if r.get("releaseDate") and r["releaseDate"] <= day and (not line or r["name"].split(".")[0] == line[1])
               and (not re.search(r"\bLTS\b", query) or lts_from(r) <= day)]
     by_name = {r["name"]: r for r in series if not exact or r["name"] in exact}
-    order = newest_first(by_name)[:2]
+    order = newest_first(v for v in by_name if f"{v}.0" not in by_name)[:2]  # some lists have the first release twice, as 3 and as 3.0
     if EARLIER.search(query):
         order.reverse()
 
@@ -267,7 +270,7 @@ async def releases(fetcher, query):
             listed = [(p.url, re.search(rf'href="([^":/]+)"[^>]*>[^<]*{re.escape(v)}\.\d+ \({r["releaseDate"]}\)', p.text)) for p in pages]
             pages = await read([urljoin(base, m[1]) for base, m in listed if m])
         url = next((p.url for p in pages if is_release_page(p, v)), None)
-        return url, r["releaseDate"], "release notes" if url and url.endswith(f"/release-notes/{v}/") else what
+        return url, r["releaseDate"], "release notes" if url and url.endswith((f"/release-notes/{v}/", f"/release_notes/{v}/")) else what
 
     out = []
     for v, (url, when, what) in zip(order, await asyncio.gather(*map(notes, order))):
