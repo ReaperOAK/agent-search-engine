@@ -50,6 +50,7 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 | 36 | 27 Dec, 07:09 | first version of c02fa60 | 54 of 55 | 133 | Shorter slice IDs when the question names the page | 1 failed: 1 `missing_fact` |
 | 37 | 27 Dec, 07:13 | c02fa60 | 54 of 55 | 132 | The elision mark stands in front of the sentence it introduces | 1 failed: 1 `missing_fact` |
 | **Final** | 27 Dec, 07:17 | c02fa60 | **23 of 51** | **769** | Same commit as run 37, on hidden tasks | 28 failed; the final gives no reasons |
+| 38 | 27 Dec, 09:17 | 120223f | 54 of 55 | 394 | After the final: fuller replies for cited cases, a program's own site for questions about its manual, Fedora and FreeBSD releases | 1 failed: 1 `missing_fact` |
 
 ## What we learned
 
@@ -61,6 +62,17 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 - **The invented test sites** ask for more kinds of judgement than the few in the practice set.
 
 Filings and reference tables still look right in the log. Our own 112 questions did not warn us, because we wrote them in the style of the practice tasks. If we started again, we would keep a set of questions written by somebody else, never tune on it, and stop cutting tokens when it drops.
+
+**After the final.** We repaired the first two causes and measured the repair on new questions. We wrote 34 questions on court opinions, program manuals and releases and used them to find the faults. Then we wrote 30 more and ran them for the first time when the work was done.
+
+| Questions | Engine of the final | Engine after the repair |
+| --- | --- | --- |
+| 34 used for the repair | 22 | 30 |
+| 30 kept apart | 18 | 21 |
+| The 12 court opinions among those 30 | 3 | 6 |
+| Answer in the first result, of those 30 | 10 | 16 |
+
+The set we kept apart shows the real gain, and it is smaller. Half of its court opinions still fail. Longer replies cost tokens: run 38 has the same 54 tasks as run 37, at a median of 394 instead of 132. We think that is the right trade, and we did not play the final again, because each team has one. Results depend on live web search, so a question or two can change from one check to the next.
 
 **Run 1.** On web pages the grader opens only the first slice of each outline. Our answer was often in the second or third.
 

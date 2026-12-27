@@ -36,6 +36,18 @@ Questions such as "the newest Java LTS release on this date" need the official a
 
 What the reuse gave us: the second session checked addresses before it wrote code, and looked for the general cause before it added a product. That turned "Angular 19 is missing" into a fix for every project that changed how it writes its tags.
 
+**Does the saved workflow beat a cold start?** We gave the same job, adding Fedora, FreeBSD and Blender, to two new sessions on the same commit. One had the saved workflow and one did not. We had fixed eight check questions before either began, and the engine answered none of them at that point.
+
+| | With the saved workflow | Without |
+| --- | --- | --- |
+| Check questions right | 8 of 8 | 8 of 8 |
+| Existing tests | all 280 pass | all 280 pass |
+| Time | 5.7 minutes | 6.7 minutes |
+| Turns | 58 | 55 |
+| Cost | $2.07 | $1.78 |
+
+The replay was a minute faster and cost 29 cents more, with the same quality. This is one pair, so it is a hint and not proof. The cold session was also not fully cold: our repository already holds the tests and notes that earlier sessions left. Later we took Blender out again, because its site asks AI agents to stay away.
+
 What did not work: the workflow said an address that answers 200 is good, but one site answers 200 for versions that do not exist. Three causes it listed were already fixed. We tried to save an improved version from session 2, and Produck refused because it judged the session to hold sensitive content. We did not work around that. Its status is still "unverified", because its checks ask the agent for evidence and do not run by themselves.
 
 ## Score
@@ -66,10 +78,13 @@ What did not work: the workflow said an address that answers 200 is good, but on
 | 34 | 54 of 55 | 134 |
 | 37 | 54 of 55 | 132 |
 | **Final, 51 hidden tasks** | **23 of 51** | **769** |
+| 38, after the final | 54 of 55 | 394 |
 
-All rows but the last are practice runs. The final used tasks we had never seen, and we solved fewer than half of them. The engine had learned the practice set too well: replies cut to one passage, and a list of official sites that covers what the practice tasks needed. [RUNS.md](RUNS.md) lists what failed each time and why.
+All rows but the final are practice runs. The final used tasks we had never seen, and we solved fewer than half of them. The engine had learned the practice set too well: replies cut to one passage, and a list of official sites that covers what the practice tasks needed. [RUNS.md](RUNS.md) lists what failed each time and why.
 
 The practice set does not show what happens with other questions, so we wrote 56 of our own about companies, court cases, standards and products that are not in it. The engine answered 42 of them at first. We fixed what those questions showed us, so 42 is the honest measure of a first try. Later we wrote 56 more that no fix had seen, and the engine answered 50 at the first try. In our latest check it answers 55 of the first set and 54 of the second. The final shows that these questions were too close to the practice tasks to be a fair test.
+
+**What we changed after the final.** A cited opinion now gets several passages and not one. A question about a program's manual now leads to the program's own site, which we find through its encyclopedia page and not through a list. We tested this on 30 new questions that we did not look at while we worked. The engine of the final answers 18 of them and the new one 21. Among the 12 court opinions in that set it went from 3 to 6, so this is better and not yet good. The replies are longer: the practice median rose from 132 to 394 tokens with the same 54 tasks solved. The final score above is from before these changes.
 
 ## Known limits
 
