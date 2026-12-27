@@ -399,7 +399,7 @@ def focus(query, doc, ranked, role=False, brief=False):
     if extract.is_short(doc):  # one slice holds it all, except stray words such as a site name on its own
         ref = extract.focus_id([(s.id, range(len(extract.pieces(s)))) for s in doc.slices if s.kind != "chart" and (len(s.content) > 24 or "](" in s.content)])
         return {"slice_id": ref, "kind": "section", "title": doc.title[:90], "tokens": extract.tokens(extract.open_focus(doc, ref) or "")} if ref else None
-    end = "." * (brief and names(query, doc.title))
+    known = brief and names(query, doc.title)
     place = {s.id: i for i, s in enumerate(ranked)}
     fits, own = [], set(content_words(doc.title))
     for s in doc.slices:
@@ -410,7 +410,7 @@ def focus(query, doc, ranked, role=False, brief=False):
         worth, s, rows = max(fits, key=lambda x: x[0])
         if rows and (ranked[0].kind == "table" or worth > 1.9):
             cols = extract.named_columns(query, s, rows) if brief else None
-            ref = extract.focus_id([(s.id, rows)], cols) + end
+            ref = extract.focus_id([(s.id, rows)], cols, known)
             return {"slice_id": ref, "kind": "table", "title": ("Some columns" if cols else "") if brief else clip(s.title), "tokens": extract.tokens(extract.open_focus(doc, ref))}
     units = windows(doc, SENTENCE if brief else WINDOW)
     if not units:
@@ -472,7 +472,7 @@ def focus(query, doc, ranked, role=False, brief=False):
         used += n
         told.append(words)
         seen |= has[i]
-    ref, first = extract.focus_id(list(picks.items())) + end, next(s for s in doc.slices if s.id == next(iter(picks)))
+    ref, first = extract.focus_id(list(picks.items()), known=known), next(s for s in doc.slices if s.id == next(iter(picks)))
     heading = first.title.split(": ")[0].split(" > ")[-1]
     if brief and heading.lower() in query.lower():  # the one piece of the one page, just as asked: a label would tell the agent its own words
         heading = ""

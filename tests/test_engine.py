@@ -295,6 +295,8 @@ def test_outline_stays_short(engine, site):
 
 def test_a_piece_id_is_short_and_holds_the_same_pieces():
     assert extract.focus_id([("s3", [4, 0, 1, 2, 9]), ("t7", [2])]) == "s3~0-2,4,9+t7~2"
+    assert extract.focus_id([("s3", [4]), ("t7", [2])], known=True) == "3~4+t7~2" and extract.focus_id([("t7", [2])], known=True) == "t7~2."
+    assert extract.held("3~4+t7~2") == extract.held("s3~4+t7~2")
     s = extract.Slice("s1", "section", "Pumps", "One pump. Two pumps. Three pumps. Four pumps.")
     everything = range(len(extract.pieces(s)))
     assert extract.picked(s, extract.held(extract.focus_id([("s1", everything)]))[0][1]) == list(everything)

@@ -905,8 +905,9 @@ def is_short(doc):
     return sum(tokens(s.content) for s in doc.slices) < 450
 
 
-def focus_id(picks, cols=None):
-    """An ID that says which pieces of which slices it holds, so /open needs no memory of /inspect: s3~0-4,9+t7~2, and t7~2/0,3 for two columns of a table"""
+def focus_id(picks, cols=None, known=False):
+    """An ID that says which pieces of which slices it holds, so /open needs no memory of /inspect: s3~0-4,9+t7~2, and t7~2/0,3 for two columns of a table.
+    When the question names the page, it is shorter still: 3~0-4 for a section, t7~2. for a table"""
     def spans(p):
         runs = []
         for i in sorted(set(p)):
@@ -915,7 +916,8 @@ def focus_id(picks, cols=None):
             else:
                 runs.append([i, i])
         return ",".join(f"{a}-{b}" if b > a else str(a) for a, b in runs)
-    return "+".join(f"{s}~{spans(p)}" for s, p in picks) + (f"/{spans(cols)}" if cols else "")
+    ref = "+".join(f"{s}~{spans(p)}" for s, p in picks) + (f"/{spans(cols)}" if cols else "")
+    return ref if not known else ref[1:] if ref.startswith("s") else ref + "."
 
 
 def held(slice_id):
@@ -925,6 +927,7 @@ def held(slice_id):
         return None
     for ref in slice_id.removesuffix(".").partition("/")[0].split("+"):
         name, _, spans = ref.partition("~")
+        name = f"s{name}" if name.isdecimal() else name
         if not re.fullmatch(r"\d{1,6}(?:-\d{1,6})?(?:,\d{1,6}(?:-\d{1,6})?)*", spans):
             return None
         ends = [[int(x) for x in span.split("-")] for span in spans.split(",")]
@@ -970,9 +973,9 @@ def telling(text):
 
 
 def open_focus(doc, slice_id):
-    """The pieces an ID names. A dot at its end: the question names this page, and the outline had the first heading."""
+    """The pieces an ID names. No letter at its start, or a dot at its end: the question names this page, and the outline had the first heading."""
     by_id, out, last = {s.id: s for s in doc.slices}, [], None
-    known = slice_id.endswith(".")
+    known = slice_id.endswith(".") or slice_id[0].isdecimal()
     short, refs = is_short(doc), held(slice_id)
     if not refs or any(name not in by_id for name, _ in refs):
         return None
