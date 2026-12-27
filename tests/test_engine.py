@@ -1614,6 +1614,6 @@ def test_a_long_heading_is_not_cut_in_the_middle_of_a_word():
 
 def test_a_section_number_is_given_only_when_the_question_asks_for_the_section():
     doc = extract.parse_html("<title>RFC 9999: Pumps</title><h2>4.2. Valve pressure</h2><p>A valve MUST open at 40 bar. The pressure is read twice a day.</p>"
-                             + "".join(f"<h2>{n}.1. Ladder {n}</h2><p>{'A ladder is stored flat and dry. ' * 12}</p>" for n in range(5, 9)), "https://x.test/")
+                             + "".join(f"<h2>{n}.1. Ladder {n}</h2><p>{'A ladder is stored flat and dry. ' * 60}</p>" for n in range(5, 9)), "https://x.test/")
     title = lambda q: finder.focus(q, doc, finder.rank_slices(q, doc.slices, 6), brief=True)["title"]
     assert title("RFC 9999 valve opens at which pressure") == "" and title("RFC 9999 section on which pressure opens a valve") == "4.2"
