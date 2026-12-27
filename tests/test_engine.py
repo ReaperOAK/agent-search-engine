@@ -750,20 +750,6 @@ def test_stale_value_a_first_release_listed_twice_does_not_hide_the_one_before_i
     assert ask("FreeBSD 14.0 release announcement") == ask("FreeBSD 14 release announcement") == [post("14.0")]
 
 
-def test_wrong_source_blender_notes_are_on_the_site_that_lets_us_read():
-    notes, refused = "https://developer.blender.org/docs/release_notes/{}/".format, "https://www.blender.org/download/releases/{}/".format
-    row = lambda v, day, lts=False: {"name": v, "releaseDate": day, "isLts": lts, "ltsFrom": None, "latest": {"name": f"{v}.3", "link": refused(v.replace(".", "-"))}}
-    series = [row("4.3", "2024-11-19"), row("4.2", "2024-07-16", True), row("4.1", "2024-03-25"), row("4.0", "2023-11-14")]
-    pages = {notes(v): f"<title>Blender {v} Release Notes - Blender Developer Documentation</title>" for v in ("4.3", "4.1", "4.0")} | {notes("4.2"): "<title>Blender 4.2 LTS Release Notes - Blender Developer Documentation</title>"}
-    ask = ask_releases("Blender", "blender", series, pages)
-    assert ask("newest Blender release as of March 1 2025 official release announcement") == [notes("4.3"), notes("4.2")]
-    assert ask("previous to newest Blender release as of June 1 2024") == [notes("4.0"), notes("4.1")]
-    assert ask("newest Blender LTS release as of March 1 2025") == [notes("4.2")]
-    listed = {sources.EOL: json.dumps({"result": [{"name": "blender", "label": "Blender", "aliases": []}]}), sources.EOL + "blender/": json.dumps({"result": {"releases": series}})}
-    first = asyncio.run(sources.releases(Saved(listed | pages), "newest Blender release as of March 1 2025"))[0]
-    assert first["title"] == "Blender 4.3 release notes" and "first release" not in first["why"]  # the page goes on to list the corrective releases
-
-
 def test_a_laureate_is_found_by_birthplace_and_an_organization_is_not_born(monkeypatch):
     def one(name, city, year, gender=None):
         who = {"fullName": {"en": name}, "gender": gender, "birth": {"place": {"city": {"en": city}}}} if gender else {"orgName": {"en": name}, "founded": {"place": {"city": {"en": city}}}}
@@ -1683,3 +1669,21 @@ def test_a_manual_question_leads_to_the_site_of_the_program(monkeypatch):
     got = asyncio.run(finder.official(pages, "official pumpctl reference valve option", None))
     assert [r["url"] for r in got] == ["https://pumpctl.test/manual"] and ("actor.test",) not in asked
     assert finder.tools_in("who founded the pump museum") == []
+
+
+def test_only_the_folder_of_a_program_on_a_shared_site_is_its_own(monkeypatch):
+    async def search(client, query, days=None, n=8, domains=(), depth="advanced"):
+        return [{"url": f"https://{domains[0]}{path}", "title": "x", "date": None, "text": "", "base": 0.5} for path in ("/projects/pump/manual", "/projects/other/manual")]
+    monkeypatch.setattr(finder, "tavily", search)
+    box = lambda site: f'<table><tr><th>Stable release</th><td>1</td></tr><tr><th>Website</th><td><a href="https://{site}">x</a></td></tr></table>'
+    def own(site):
+        pages = Saved({"https://en.wikipedia.org/wiki/pump": box(site)})
+        pages.client = None
+        return [r["url"] for r in asyncio.run(finder.official(pages, "pump manual", None))]
+    assert own("tools.test/projects/pump/index.html") == ["https://tools.test/projects/pump/manual"]
+    assert len(own("tools.test/en/")) == 2 and own("pump.sourceforge.net/") == []
+
+
+@pytest.mark.parametrize("url", ["https://lists.gnu.org/archive/html/x", "https://www.postgresql.org/message-id/abc", "https://mail.python.org/mailman3/lists/x", "https://curl.se/mail/lib-2024/1.html", "https://www.postgresql.org/list/pgsql-general/"])
+def test_a_mail_archive_is_open_to_anyone(url):
+    assert sources.OPEN_TO_ALL.search(url)

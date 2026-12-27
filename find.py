@@ -670,7 +670,7 @@ def owns(host, query):
     return len(label) > 1 and label in names - STOP  # a name, not a plain word such as "history"
 
 
-HOSTING = re.compile(r"(?:^|\.)(?:google|archive|youtube|youtu|reddit|flickr|angelfire|geocities|squarespace|webflow|godaddysites|linktr|patreon|kickstarter|gofundme)\.(?:com|org|be|io|ee)$")
+HOSTING = re.compile(r"(?:^|\.)(?:google|archive|youtube|youtu|reddit|flickr|angelfire|geocities|squarespace|webflow|godaddysites|linktr|patreon|kickstarter|gofundme|sourceforge|codeberg|bitbucket|launchpad|savannah|sr)\.(?:com|org|net|be|io|ee|ht)$")
 WEBSITE = re.compile(r'<th[^>]{0,200}>(?:<[^>]{0,200}>)?Website.{0,400}?href="(https?://[^"]+)"', re.S)
 
 
@@ -693,10 +693,12 @@ async def official(fetcher, query, days):
             if site:
                 break
         host = re.sub(r"^www\.", "", (urlsplit(site[1]).hostname or "").lower()) if site else ""
+        folder = re.sub(r"[^/]*\.[^/]*$", "", urlsplit(site[1]).path).rstrip("/") + "/" if site else "/"  # "host.org/projects/pump": the neighbours belong to others
+        folder = folder if folder.count("/") > 2 else "/"  # "/en/" is still the front page
         if not host or SHARED_HOSTS.search(host) or JUNK_HOSTS.search(host) or HOSTING.search(host) or sources.OPEN_TO_ALL.search(site[1]):
             return []  # anyone can have a page there
         return [r | {"own": name} | ({"tool": True} if tool else {}) for r in await tavily(fetcher.client, query, days, 6, (host,), "basic")
-                if ("." + (urlsplit(r["url"]).hostname or "").lower()).endswith("." + host) and not sources.OPEN_TO_ALL.search(r["url"])]
+                if ("." + (urlsplit(r["url"]).hostname or "").lower()).endswith("." + host) and urlsplit(r["url"]).path.startswith(folder) and not sources.OPEN_TO_ALL.search(r["url"])]
     got = await asyncio.gather(*(one(n) for n in titles_in(query)), *(one(n, True) for n in tools_in(query)), return_exceptions=True)
     return next((g for g in got if isinstance(g, list) and g), [])
 
