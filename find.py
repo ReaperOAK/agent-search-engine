@@ -476,7 +476,9 @@ def focus(query, doc, ranked, role=False, brief=False):
     heading = first.title.split(": ")[0].split(" > ")[-1]
     if brief and heading.lower() in query.lower():  # the one piece of the one page, just as asked: a label would tell the agent its own words
         heading = ""
-    return {"slice_id": ref, "kind": "section", "title": number[1] if brief and (number := re.match(r"(\d+(?:\.\d+)+)\.? ", heading)) else clip(heading), "tokens": extract.tokens(extract.open_focus(doc, ref))}
+    if brief and (number := re.match(r"(\d+(?:\.\d+)+)\.? ", heading)):
+        heading = number[1] if re.search(r"\bsections?\b", query, re.I) else ""
+    return {"slice_id": ref, "kind": "section", "title": clip(heading), "tokens": extract.tokens(extract.open_focus(doc, ref))}
 
 
 # ---------- web search ----------

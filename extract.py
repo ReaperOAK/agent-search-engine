@@ -749,7 +749,8 @@ def build(blocks, title):
         if cur:
             body = "\n".join(cur)
             first = squash(re.sub(r"\]\([^)]*\)|\[|^#+ ", "", cur[0] if len(cur) == 1 else cur[1] if cur[0].startswith("## ") else cur[0]))
-            name = (head or title)[:80]
+            name = head or title
+            name = (name.split(" > ")[-1] if len(name) > 80 else name)[:80]  # the heading itself, not a long parent and half a word
             out.append(Slice(f"s{len(out) + 1}", "section", f"{name}: {first[:90]}" if first and first != name else name, body))
             cur = []
 

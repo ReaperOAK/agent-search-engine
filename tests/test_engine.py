@@ -1605,3 +1605,15 @@ def test_a_page_we_read_beats_a_document_we_only_have_a_snippet_of(monkeypatch):
     monkeypatch.setattr(finder.sources, "CONNECTORS", ())
     pages = Pages({"https://one.test/leaflet.pdf": "x", "https://two.test/mark-4": f"<title>Mark 4 pump</title><h1>Mark 4 pump</h1><p>{text}</p>"})
     assert asyncio.run(finder.find(pages, "mark 4 pump namesake"))[0]["url"] == "https://two.test/mark-4"
+
+
+def test_a_long_heading_is_not_cut_in_the_middle_of_a_word():
+    doc = extract.parse_html("<h1>PEP 999 - Type hinting pump valves in the standard ladder collection of the workshop</h1><h2>Backwards compatibility</h2><p>Old pumps keep working.</p>", "https://x.test/")
+    assert doc.slices[-1].title.startswith("Backwards compatibility: ")
+
+
+def test_a_section_number_is_given_only_when_the_question_asks_for_the_section():
+    doc = extract.parse_html("<title>RFC 9999: Pumps</title><h2>4.2. Valve pressure</h2><p>A valve MUST open at 40 bar. The pressure is read twice a day.</p>"
+                             + "".join(f"<h2>{n}.1. Ladder {n}</h2><p>{'A ladder is stored flat and dry. ' * 12}</p>" for n in range(5, 9)), "https://x.test/")
+    title = lambda q: finder.focus(q, doc, finder.rank_slices(q, doc.slices, 6), brief=True)["title"]
+    assert title("RFC 9999 valve opens at which pressure") == "" and title("RFC 9999 section on which pressure opens a valve") == "4.2"
