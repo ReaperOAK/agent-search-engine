@@ -46,8 +46,21 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 | 32 | 27 Dec, 06:16 | 8ca10db | 53 of 55 | 136 | Experiment: the last place goes to a second publisher | 2 failed: 2 `missing_fact` |
 | 33 | 27 Dec, 06:33 | 7f30f8f | 54 of 55 | 135 | A document of which we only read a snippet ranks a little lower; no label on a choice of one | 1 failed: 1 `missing_fact` |
 | 34 | 27 Dec, 06:41 | 2f0008f | 54 of 55 | 134 | A page title is recognised by its acronym | 1 failed: 1 `missing_fact` |
+| 35 | 27 Dec, 07:02 | 316f268 | 54 of 55 | 134 | Long headings are not cut mid-word; a section number only when asked | 1 failed: 1 `missing_fact` |
+| 36 | 27 Dec, 07:09 | first version of c02fa60 | 54 of 55 | 133 | Shorter slice IDs when the question names the page | 1 failed: 1 `missing_fact` |
+| 37 | 27 Dec, 07:13 | c02fa60 | 54 of 55 | 132 | The elision mark stands in front of the sentence it introduces | 1 failed: 1 `missing_fact` |
+| **Final** | 27 Dec, 07:17 | c02fa60 | **23 of 51** | **769** | Same commit as run 37, on hidden tasks | 28 failed; the final gives no reasons |
 
 ## What we learned
+
+**The final.** We expected the practice tasks again. The final had 51 other tasks, and we solved 23. Nothing broke: every call was answered, and no search came back empty. The engine had learned the practice set too well. From the request log we see these causes, without the grader's reasons to confirm them:
+
+- **Too brief.** On practice tasks, one passage of a cited opinion was enough. On a new opinion, the one passage we returned was a hypothetical and not the holding. Runs 27 to 37 saved 40 tokens a task and removed the second passage that would have covered this.
+- **Official sites we did not know.** Several well-known projects are missing from our list, so blogs came first. We had added sites when a practice question or one of our own needed them.
+- **Questions in several steps.** Each step must name the right person or flight before the next one can work, and one wrong page loses the task.
+- **The invented test sites** ask for more kinds of judgement than the few in the practice set.
+
+Filings and reference tables still look right in the log. Our own 112 questions did not warn us, because we wrote them in the style of the practice tasks. If we started again, we would keep a set of questions written by somebody else, never tune on it, and stop cutting tokens when it drops.
 
 **Run 1.** On web pages the grader opens only the first slice of each outline. Our answer was often in the second or third.
 

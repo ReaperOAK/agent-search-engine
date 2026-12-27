@@ -156,7 +156,7 @@ def declared(style):
 
 def how_hidden(d):
     """'strong': a person can never see it. 'soft': collapsed, may be a tab or accordion."""
-    num = lambda k: float(m[0]) if (m := re.match(r"-?[\d.]+", d.get(k, ""))) else None
+    num = lambda k: float(m[0]) if (m := re.match(r"-?(?:\d+(?:\.\d+)?|\.\d+)", d.get(k, ""))) else None
     if "color" in d and css_colour(d["color"]) == "transparent":
         return "strong"
     if num("opacity") is not None and num("opacity") < 0.05:

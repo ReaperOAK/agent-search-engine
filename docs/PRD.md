@@ -16,6 +16,8 @@ Win the track. That needs two things:
 
 **Target: 50 of 55 in practice before we use the final run, with a median under 1,000 tokens. One more solved task is worth more than a lower median.**
 
+**Result: 54 of 55 in practice at 132 tokens, and 23 of 51 at 769 tokens in the final, which used hidden tasks.** We met the target and still missed the goal, because the target measured only the practice set.
+
 ## Where the others are
 
 [Leaderboard](https://bench.hack.produck.dev/board/flame) at 06:45 IST on 27 December, out of 55 tasks:

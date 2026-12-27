@@ -23,14 +23,15 @@ flowchart LR
 
 On the Flame benchmark, tokens are the median a solved task costs the agent over all its calls.
 
-| Practice run | Solved | Median tokens |
+| Run | Solved | Median tokens |
 | --- | --- | --- |
 | 1 | 12 of 40 | 11,235 |
 | 10 | 54 of 55 | 756 |
 | 20 | 54 of 55 | 265 |
-| 34 | 54 of 55 | 134 |
+| 37 | 54 of 55 | 132 |
+| **Final, 51 hidden tasks** | **23 of 51** | **769** |
 
-On 112 questions we wrote ourselves, about other products, companies and cases, it answers 109. Every run and what it taught us: [docs/RUNS.md](docs/RUNS.md).
+The final used tasks we had never seen, and it shows that we tuned the engine too closely to the practice set. On 112 questions we wrote ourselves it answers 109, but those resemble the practice tasks. Every run and what it taught us: [docs/RUNS.md](docs/RUNS.md).
 
 ## Set up
 

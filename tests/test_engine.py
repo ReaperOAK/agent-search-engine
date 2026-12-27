@@ -1628,3 +1628,8 @@ def test_left_out_text_is_marked_and_a_list_item_keeps_its_own_line():
     at = lambda t: next(i for i, x in enumerate(all_) if t in x)
     assert extract.part(s, [at("first"), at("second")], False).endswith("The first pump was red.\n\u2026The second pump was blue.")
     assert "\n\u2026\n- Valve two" in extract.part(s, [at("first"), at("Valve two")], False)
+
+
+def test_a_broken_number_in_a_style_does_not_lose_the_page():
+    doc = extract.parse_html('<p style="position:absolute;left:..75px">Pump one is red.</p><p style="position:absolute;left:-999px">Pump two is blue.</p>', "https://x.test/")
+    assert "Pump one" in doc.slices[0].content and "Pump two" not in doc.slices[0].content

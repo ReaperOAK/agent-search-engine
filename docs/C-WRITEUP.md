@@ -21,7 +21,8 @@ Tiffin never writes an answer. A small ranking model runs on the laptop's proces
 1. **Finding the page was half the work.** In run 1 we solved 12 of 40 tasks, and 19 of the 28 failures were a missing fact. The answer was often on the page, but in our second or third piece, and the grader opened only the first. Putting the answering sentences first cut the median from 11,235 to 2,078 tokens in one run.
 2. **More sources can make a result worse.** Copies and retellings next to an official page appeared to cost us tasks. When we find the source itself, we now leave the copies out. When a question names its source exactly, we return that one page, which cut the median from 756 to 545 tokens.
 3. **Speed decides correctness.** Seven tasks in run 2 failed because time ran out before they reached our server. Reading pages in worker processes cut the run from 7 minutes to 2.5.
-4. **Short is easy, short and complete is not.** In run 16 we halved the tokens and lost eight tasks, because brief pieces held half sentences and page furniture. After we fixed how sentences are cut and what counts as text, run 18 had all eight back at 265 tokens. Later we removed the spaces from tables to save a little more, and lost tasks at once, because two cells then read as one word. Careful cuts brought the median to 134 tokens with every task kept.
+4. **Short is easy, short and complete is not.** In run 16 we halved the tokens and lost eight tasks, because brief pieces held half sentences and page furniture. After we fixed how sentences are cut and what counts as text, run 18 had all eight back at 265 tokens. Later we removed the spaces from tables to save a little more, and lost tasks at once, because two cells then read as one word. Careful cuts brought the median to 132 tokens with every practice task kept, and then the final showed what they had cost.
+5. **A good practice score is not a good engine.** We solved 54 of 55 practice tasks and 23 of 51 hidden ones. We kept shortening replies while the practice score stayed the same, and took that as proof that nothing was lost.
 
 ## How we used Produck
 
@@ -63,10 +64,12 @@ What did not work: the workflow said an address that answers 200 is good, but on
 | 30 | 54 of 55 | 146 |
 | 33 | 54 of 55 | 135 |
 | 34 | 54 of 55 | 134 |
+| 37 | 54 of 55 | 132 |
+| **Final, 51 hidden tasks** | **23 of 51** | **769** |
 
-These are practice runs. The final score goes here after the final run. [RUNS.md](RUNS.md) lists what failed each time and why.
+All rows but the last are practice runs. The final used tasks we had never seen, and we solved fewer than half of them. The engine had learned the practice set too well: replies cut to one passage, and a list of official sites that covers what the practice tasks needed. [RUNS.md](RUNS.md) lists what failed each time and why.
 
-The practice set does not show what happens with other questions, so we wrote 56 of our own about companies, court cases, standards and products that are not in it. The engine answered 42 of them at first. We fixed what those questions showed us, so 42 is the honest measure of a first try. Later we wrote 56 more that no fix had seen, and the engine answered 50 at the first try. In our latest check it answers 55 of the first set and 54 of the second.
+The practice set does not show what happens with other questions, so we wrote 56 of our own about companies, court cases, standards and products that are not in it. The engine answered 42 of them at first. We fixed what those questions showed us, so 42 is the honest measure of a first try. Later we wrote 56 more that no fix had seen, and the engine answered 50 at the first try. In our latest check it answers 55 of the first set and 54 of the second. The final shows that these questions were too close to the practice tasks to be a fair test.
 
 ## Known limits
 
