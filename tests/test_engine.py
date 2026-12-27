@@ -1565,3 +1565,18 @@ def test_a_cut_cross_reference_does_not_join_the_halves_of_an_order():
     doc.slices = [extract.Slice("t1", "table", "Steps", text)]
     got = extract.open_focus(doc, "t1~2-3.")
     assert "(Section 2)" in got
+
+
+def test_a_caption_that_the_columns_repeat_is_left_out():
+    doc = extract.Doc(title="2010 Harbour census")
+    rows = "| Pier | Population |\n| --- | --- |\n| North | 30 |\n| South | 20 |"
+    doc.slices = [extract.Slice("t1", "table", "x", "Population by pier\n" + rows), extract.Slice("t2", "table", "y", "Boats by pier\n" + rows)]
+    ref = lambda s: extract.focus_id([(s.id, [i for i, x in enumerate(extract.pieces(s)) if "North" in x])]) + "."
+    assert extract.open_focus(doc, ref(doc.slices[0])) == "Pier | Population\n-|-\nNorth | 30"
+    assert extract.open_focus(doc, ref(doc.slices[1])).startswith("Boats by pier")
+
+
+def test_a_long_case_name_gets_its_short_form():
+    assert sources.short_name("Pump Makers v. Doe") == "Pump Makers v. Doe"
+    assert sources.short_name("North Harbour State Board of Public Education v. Doe") == "Doe"
+    assert sources.short_name("United States v. North Harbour Pump Makers and Sons") == "North Harbour Pump Makers and Sons"

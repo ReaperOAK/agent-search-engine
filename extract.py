@@ -959,6 +959,10 @@ def tight(text):
     return "\n".join(out)
 
 
+def long_words(text):
+    return set(re.findall(r"[^\W_]{4,}", text.lower()))
+
+
 def open_focus(doc, slice_id):
     """The pieces an ID names. A dot at its end: the question names this page, and the outline had the first heading."""
     by_id, out, last = {s.id: s for s in doc.slices}, [], None
@@ -973,6 +977,9 @@ def open_focus(doc, slice_id):
         text, head = part(s, picked(s, ends), short, columns(slice_id)), " > ".join([x for x in above if x not in (doc.title, title) and not re.match(r"\d", x)] + [head])  # the page's own title and "4.2." add nothing to "4.2.2."
         if s.kind == "table" and out and text.split("\n")[0] in out[-1]:  # the line above a table is also its title
             text = text.partition("\n")[2].strip()
+        caption, _, table = text.partition("\n\n")
+        if known and s.kind == "table" and "|" not in caption and table.startswith("|") and long_words(caption) <= long_words(doc.title + " " + table.split("\n")[0]):
+            text = table  # "Population by state" over a column "Population" and a column "State"
         if known and not out:
             text = text.removeprefix(f"## {head.split(' > ')[-1]}\n") or text
             last = head
