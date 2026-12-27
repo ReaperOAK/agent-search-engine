@@ -10,9 +10,9 @@ Search was built for people, who skim. An agent reads everything it is given. It
 
 Tiffin is a small local server with three calls. A tiffin is a packed lunch: you get the portion, not the kitchen.
 
-- **`/find`** returns at most three pages, each with a date, a trust score and a reason. It goes to the source itself when there is one: SEC filings, court opinions, conference proceedings, release notes, internet standards, the Nobel Foundation, or the maker's own site. A role such as "finance" or "security" changes which page comes first.
+- **`/find`** returns at most three pages, each with a date, a trust score and a reason. When the question names its source, it returns that one page. It goes to the source itself when there is one: SEC filings, court opinions, conference proceedings, release notes, internet standards, the Nobel Foundation, or the maker's own site. A role such as "finance" or "security" changes which page comes first.
 - **`/inspect`** returns a short outline. The first entry holds the few sentences or table rows that answer the question. It also warns about logins, missing pages, replaced pages and planted instructions.
-- **`/open`** returns that piece word for word, with table headers and units kept.
+- **`/open`** returns that piece in the page's own words, with table headers and units kept. Links and section references that lead nowhere are left out.
 
 Tiffin never writes an answer. A small ranking model runs on the laptop's processor, page text never reaches a language model, and removed instructions are reported as a warning.
 
@@ -21,7 +21,7 @@ Tiffin never writes an answer. A small ranking model runs on the laptop's proces
 1. **Finding the page was half the work.** In run 1 we solved 12 of 40 tasks, and 19 of the 28 failures were a missing fact. The answer was often on the page, but in our second or third piece, and the grader opened only the first. Putting the answering sentences first cut the median from 11,235 to 2,078 tokens in one run.
 2. **More sources can make a result worse.** Copies and retellings next to an official page appeared to cost us tasks. When we find the source itself, we now leave the copies out. When a question names its source exactly, we return that one page, which cut the median from 756 to 545 tokens.
 3. **Speed decides correctness.** Seven tasks in run 2 failed because time ran out before they reached our server. Reading pages in worker processes cut the run from 7 minutes to 2.5.
-4. **Short is easy, short and complete is not.** In run 16 we halved the tokens and lost eight tasks, because brief pieces held half sentences and page furniture. After we fixed how sentences are cut and what counts as text, run 18 had all eight back at 265 tokens.
+4. **Short is easy, short and complete is not.** In run 16 we halved the tokens and lost eight tasks, because brief pieces held half sentences and page furniture. After we fixed how sentences are cut and what counts as text, run 18 had all eight back at 265 tokens. Later we removed the spaces from tables to save a little more, and lost tasks at once, because two cells then read as one word. Careful cuts brought the median to 134 tokens with every task kept.
 
 ## How we used Produck
 
@@ -56,6 +56,13 @@ What did not work: the workflow said an address that answers 200 is good, but on
 | 18 | 54 of 55 | 265 |
 | 19 | 53 of 55 | 264 |
 | 20 | 54 of 55 | 265 |
+| 24 | 54 of 55 | 202 |
+| 25 | 50 of 55 | 177 |
+| 26 | 54 of 55 | 175 |
+| 28 | 54 of 55 | 153 |
+| 30 | 54 of 55 | 146 |
+| 33 | 54 of 55 | 135 |
+| 34 | 54 of 55 | 134 |
 
 These are practice runs. The final score goes here after the final run. [RUNS.md](RUNS.md) lists what failed each time and why.
 

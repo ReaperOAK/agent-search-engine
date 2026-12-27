@@ -18,20 +18,19 @@ Win the track. That needs two things:
 
 ## Where the others are
 
-[Leaderboard](https://bench.hack.produck.dev/board/flame) at 02:31 IST on 27 December, out of 55 tasks:
+[Leaderboard](https://bench.hack.produck.dev/board/flame) at 06:45 IST on 27 December, out of 55 tasks:
 
 | Engine | Solved | Median tokens |
 | --- | --- | --- |
-| **Tiffin (us, run 18)** | **54** | **265** |
+| **Tiffin (us, run 34)** | **54** | **134** |
+| Chappal Flame | 54 | 136 |
+| Sieve | 54 | 168 |
+| outliers | 54 | 177 |
 | Ledger | 54 | 278 |
-| Ledger (another team) | 54 | 302 |
-| Slay Search | 54 | 462 |
-| outliers | 53 | 219 |
 
 What this tells us:
 
-- We share first place on tasks solved, with the fewest tokens of those teams. The lead is 13 tokens, and outliers would pass us with one more task. Our only open failure is one role search (blocker 9, 3 of 4).
-- The practice board is nearly full, so questions we have not seen matter more now than the last practice task.
+- Seven engines solve 54 tasks, and nobody solves 55. Tokens decide the order, and the lead is small.
 - Every run is listed in [RUNS.md](RUNS.md).
 
 ## How we are scored

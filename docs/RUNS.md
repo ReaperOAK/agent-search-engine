@@ -32,6 +32,20 @@ After each run, A adds a row, posts the failure reasons, and shares what the gra
 | 18 | 27 Dec, 02:27 | 9271b09 | 54 of 55 | 265 | Trails and contents lists dropped, a larger budget for standards than for cited cases, public PDFs kept for half a day | 1 failed: 1 `missing_fact` |
 | 19 | 27 Dec, 03:00 | aaba52d | 53 of 55 | 264 | Filings of companies that were bought or renamed, shorter pieces for cited cases | 2 failed: 2 `missing_fact` |
 | 20 | 27 Dec, 03:12 | 37d0ed6 | 54 of 55 | 265 | Index files of the direct sources kept for half a day | 1 failed: 1 `missing_fact` |
+| 21 | 27 Dec, 03:50 | 80e4e97 | 54 of 55 | 265 | Security roles look for encryption at rest; products rank before their named variants | 1 failed: 1 `missing_fact` |
+| 22 | 27 Dec, 04:11 | 919b73c | 53 of 55 | 201 | No empty columns, no near-miss rows, no repeats once the question is covered | 2 failed: 2 `missing_fact` |
+| 23 | 27 Dec, 04:22 | 9456b79 | 53 of 55 | 201 | A lower limit for weak passages | 2 failed: 2 `missing_fact` |
+| 24 | 27 Dec, 04:35 | 10625c9 | 54 of 55 | 202 | When a passage does not fit, a smaller one gets its place | 1 failed: 1 `missing_fact` |
+| 25 | 27 Dec, 04:55 | 626ee01 | 50 of 55 | 177 | Tables without any padding, no page title on a sole source | 5 failed: 5 `missing_fact` |
+| 26 | 27 Dec, 05:19 | 9b66ef3 | 54 of 55 | 175 | Spaces between table cells and the page title are back | 1 failed: 1 `missing_fact` |
+| 27 | 27 Dec, 05:29 | 7de9fd5 | 53 of 55 | 162 | One passage for a cited case when it clearly leads; title words name no table row | 2 failed: 2 `missing_fact` |
+| 28 | 27 Dec, 05:39 | 4a45150 | 54 of 55 | 153 | The row with the years counts as column names; busy sites are asked again | 1 failed: 1 `missing_fact` |
+| 29 | 27 Dec, 05:48 | 8484784 | 54 of 55 | 148 | Only the named columns of a wide table | 1 failed: 1 `missing_fact` |
+| 30 | 27 Dec, 06:00 | e6b5f7a | 54 of 55 | 146 | One shared check for orders in shortened text | 1 failed: 1 `missing_fact` |
+| 31 | 27 Dec, 06:06 | ac3c538 | 53 of 55 | 136 | No caption that the column names repeat | 2 failed: 2 `missing_fact` |
+| 32 | 27 Dec, 06:16 | 8ca10db | 53 of 55 | 136 | Experiment: the last place goes to a second publisher | 2 failed: 2 `missing_fact` |
+| 33 | 27 Dec, 06:33 | 7f30f8f | 54 of 55 | 135 | A document of which we only read a snippet ranks a little lower; no label on a choice of one | 1 failed: 1 `missing_fact` |
+| 34 | 27 Dec, 06:41 | 2f0008f | 54 of 55 | 134 | A page title is recognised by its acronym | 1 failed: 1 `missing_fact` |
 
 ## What we learned
 
@@ -84,6 +98,14 @@ Two older tasks moved from `missing_fact` to `wrong_source` or `wrong_order`, so
 **Run 18.** The best score so far: 54 tasks at a median of 265 tokens. The one failure is the AWS Lambda task. The proceedings site took up to 15 seconds to answer that night, so the engine now keeps public PDFs and that site's volume list on disk for half a day. Pages behind a login, pages the site marks as private and addresses with a query are never kept.
 
 **Run 19.** The proceedings task failed again. We had limited the kept documents to 40 files, other PDFs pushed the proceedings out, and the slow site did not answer in time. The limit is now 1 GB, and the index files of all direct sources are kept too. In our own checks the slowest `/find` fell from 17 to 11 seconds.
+
+**Runs 21 to 24.** Run 21 returned all three AWS Lambda facts in the words of the AWS pages, in the first piece of each, and the task still failed. No team on the board has solved all 55. We closed it. Runs 22 and 23 lost one other task. A useful passage was one token over the budget, and the engine stopped there. It now looks for a smaller passage that fits. We started run 23 before we had checked the fix on our own copy of the task, so that run was wasted.
+
+**Run 25.** Two cuts at once cost four tasks. We had removed every space from tables, so `|Module|Replacement|` read as one word, and we had removed the page title from pieces that come from a single source. Comparing the replies of runs 24 and 25 showed the cause for each task. Both came back in run 26. The words of two cells must stay apart.
+
+**Runs 27 and 31.** One task about a space telescope failed in two runs and passed in the others, with the same code. A PDF and the encyclopedia page had almost the same score, 2.01 and 1.98, and the speed of the sites decided which came third. We had read the page but only a snippet of the PDF. A document we did not read now ranks a little lower. Run 32 tried another cure, a place for a second publisher. It mended that search and broke the next one, so we took it out.
+
+**Runs 28 to 34.** Small cuts, checked on our own questions before a run: only the columns that the question names in a wide table, no "except per share amounts" for rows that are not about shares, no label where there is only one choice. A check on our own questions caught one bad cut before it reached a run: "population change" is not only the column "Change". The median is now 134 tokens. Two quoted sentences set that number, so there is little left to cut.
 
 **A second set of our own questions.** Before run 16 we wrote 56 more questions that no fix had seen. The engine answered 50 of them at the first try, against 42 for the first set. It now answers 54, after we learned to find filings of companies that were bought or renamed. The open ones are two products whose pages differ by role.
 
