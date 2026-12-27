@@ -222,13 +222,12 @@ ASKS = [(re.compile(q, re.I), re.compile(a, re.I)) for q, a in [
 ]]
 BACK = re.compile(r"^(?:.* > )?(?:references?|notes?|citations?|sources?|bibliography|external links|further reading|see also|footnotes?|head matter|navigation|index|(?:table of )?contents|web resources|related\b.*)(?::|$)", re.I)
 WINDOW, FOCUS = 80, 420  # tokens
-SENTENCE, BRIEF, HOLDING = 40, 220, 140  # the same, on a page that is the one source; a question about a cited case wants one holding
+SENTENCE, BRIEF = 40, 220  # the same, on a page that is the one source
 FACT = 16  # tokens a line, at most, in a list of facts
-ENOUGH, ONE = 100, 100  # tokens after which a passage must cover something new; the same for a cited case
+ENOUGH = 100  # tokens after which a passage must cover something new
 NEW = 0.5  # how much a passage gains when it covers a part of the question that the others leave open
 SHORT = 200  # a section or table up to this size is not cut
 TITLE = 40  # characters; the agent pays for these too
-CLEAR = 0.2  # the lead of a passage in a cited case over the next one that makes a second needless
 WEAK = 0.3  # a passage that scores under this share of the best one is left out
 
 
@@ -435,17 +434,13 @@ def focus(query, doc, ranked, role=False, brief=False):
     news = lambda i: sum(v for w, v in asked.items() if w in has[i] and w not in seen) / (sum(asked.values()) or 1)
     picks, used, told, seen = {}, 0, [], set()
     cited = bool(CITATION.search(query))
-    budget, enough = FOCUS if not brief else HOLDING if cited else BRIEF, ONE if cited else ENOUGH
+    budget, enough = (BRIEF, ENOUGH) if brief and not cited else (FOCUS, FOCUS)  # a holding is often not the best-scored passage of an opinion
     if entry := defined(query, doc):
         text = extract.part(*entry)
         picks, used, told = {entry[0].id: entry[1]}, extract.tokens(text), [set(content_words(text))]
         seen = set(content_words(stems(text)))
     if entry and brief and sum(v for w, v in asked.items() if w in seen) > 0.6 * sum(asked.values()):
         first, rest = [], []  # the entry says it all
-    if brief and cited and len(order) > 1 and not units[order[0]][3].startswith(">"):  # a block quotation is not the court's own voice
-        gap, whole = score[order[0]] - score[order[1]], sum(v for w, v in asked.items() if w in has[order[0]]) / (sum(asked.values()) or 1)
-        if gap >= CLEAR or gap >= CLEAR / 2 and whole >= 0.8:
-            first, rest = first[:1], []  # one passage of the opinion stands out: it is the one asked for
     while first or rest:  # next comes what is good and speaks of a part of the question not yet covered
         i = first.pop(0) if first else rest.pop(max(range(len(rest)), key=lambda k: score[rest[k]] + NEW * (not role) * news(rest[k])))
         s, run, head, text = units[i]
@@ -679,17 +674,30 @@ HOSTING = re.compile(r"(?:^|\.)(?:google|archive|youtube|youtu|reddit|flickr|ang
 WEBSITE = re.compile(r'<th[^>]{0,200}>(?:<[^>]{0,200}>)?Website.{0,400}?href="(https?://[^"]+)"', re.S)
 
 
+MANUAL = re.compile(r"\b(?:documentation|docs|reference|manual|man page|config(?:uration)?|directives?|options?|settings?|commands?|defaults?|guide|specification)\b", re.I)
+SOFTWARE = re.compile(r">(?:Stable release|Repository|Written in|Initial release|Preview release)\b")
+
+
+def tools_in(query):
+    """The first names in a question about a manual, such as "sqlite" or "Vim". They need no capital letter."""
+    words = [w for w in re.findall(r"[A-Za-z][\w.+-]*", query) if w.lower() not in STOP | {"official", "how", "latest"} and not MANUAL.fullmatch(w)]
+    return words[:2] if MANUAL.search(query) else []
+
+
 async def official(fetcher, query, days):
-    """Pages from the site of the thing itself, such as a bridge or a museum. Its encyclopedia page names that site."""
-    async def one(name):
-        page = await fetcher.get(f"https://{WIKI}/wiki/{quote(name.replace(' ', '_'))}", render=False)
-        site = WEBSITE.search(page.text) if page.status == 200 else None
+    """Pages from the site of the thing itself, such as a bridge, a museum or a program. Its encyclopedia page names that site."""
+    async def one(name, tool=False):
+        for title in dict.fromkeys([name, name.upper(), f"{name} (software)"]) if tool else [name]:  # "Vim" alone could be anything
+            page = await fetcher.get(f"https://{WIKI}/wiki/{quote(title.replace(' ', '_'))}", render=False)
+            site = WEBSITE.search(page.text) if page.status == 200 and (not tool or SOFTWARE.search(page.text)) else None
+            if site:
+                break
         host = re.sub(r"^www\.", "", (urlsplit(site[1]).hostname or "").lower()) if site else ""
         if not host or SHARED_HOSTS.search(host) or JUNK_HOSTS.search(host) or HOSTING.search(host) or sources.OPEN_TO_ALL.search(site[1]):
             return []  # anyone can have a page there
-        return [r | {"own": name} for r in await tavily(fetcher.client, query, days, 6, (host,), "basic")
+        return [r | {"own": name} | ({"tool": True} if tool else {}) for r in await tavily(fetcher.client, query, days, 6, (host,), "basic")
                 if ("." + (urlsplit(r["url"]).hostname or "").lower()).endswith("." + host) and not sources.OPEN_TO_ALL.search(r["url"])]
-    got = await asyncio.gather(*(one(n) for n in titles_in(query)), return_exceptions=True)
+    got = await asyncio.gather(*(one(n) for n in titles_in(query)), *(one(n, True) for n in tools_in(query)), return_exceptions=True)
     return next((g for g in got if isinstance(g, list) and g), [])
 
 
@@ -699,7 +707,7 @@ async def gather_web(fetcher, query, role, hint, days):
     jobs += [c(fetcher, query) for c in sources.CONNECTORS]
     named, domains = " ".join(dict.fromkeys(re.findall(r"\b[A-Z][\w.+-]*(?: [A-Z][\w.+-]*)*", query))), sources.homes(query)
     jobs += [tavily(fetcher.client, f"{named} {hint}" if role else query, days, 6, (domain,), "basic") for domain in domains]
-    if titles_in(query) and not role and not domains:
+    if (titles_in(query) or tools_in(query)) and not role and not domains:
         jobs.append(official(fetcher, query, days))
     got = [[] if isinstance(b, BaseException) else b for b in await asyncio.gather(*(asyncio.wait_for(j, 12) for j in jobs), return_exceptions=True)]
     found, summary = {}, " ".join(r.get("hint", "") for r in got[0][:1])
@@ -870,7 +878,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
                 if {w.lower() for w in re.findall(r"\b[A-Z][\w-]+", query)} & set(urlsplit(r["url"]).path.lower().split("/")[1:3]):
                     s += 0.6  # /lambda/pricing is about Lambda, /systems-manager/pricing is not
         elif r.get("own"):
-            s, trust = s + 0.4, trust + 0.15  # anyone can edit an encyclopedia: a hint, like a name in the address
+            s, trust = s + (0.2 if r.get("tool") else 0.4), trust + 0.15  # a program's site also holds old release notes; anyone can edit an encyclopedia: a hint, like a name in the address
             why.append(f"website listed on the Wikipedia page of {r['own']}"[:90])
         elif owns(host, query):
             s, trust = s + 0.4, trust + 0.15

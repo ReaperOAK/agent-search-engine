@@ -363,7 +363,7 @@ def homes(query):
 
 
 # Places on an official domain where anyone can publish
-OPEN_TO_ALL = re.compile(r"^https?://(?:[^/]*\.)?(?:community|communities|forums?|discuss|discussions?|answers|groups|lists|wiki|users?|people|pkg|repost|gist|play|playground)\.|/(?:answers|forums?|community|discussions?|questions|wiki|users?|~[^/]+)(?:/|$)", re.I)
+OPEN_TO_ALL = re.compile(r"^https?://(?:[^/]*\.)?(?:community|communities|forums?|discuss|discussions?|answers|groups|lists|wiki|users?|people|pkg|repost|gist|play|playground)\.|/(?:answers|forums?|community|discussions?|questions|wiki|users?|mail|mailman|pipermail|~[^/]+)(?:/|$)", re.I)
 
 
 def at_home(url, query):
