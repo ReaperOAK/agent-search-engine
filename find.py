@@ -409,7 +409,7 @@ def focus(query, doc, ranked, role=False, brief=False):
         worth, s, rows = max(fits, key=lambda x: x[0])
         if rows and (ranked[0].kind == "table" or worth > 1.9):
             ref = extract.focus_id([(s.id, rows)]) + end
-            return {"slice_id": ref, "kind": "table", "title": "Matching rows" if brief else clip(s.title), "tokens": extract.tokens(extract.open_focus(doc, ref))}
+            return {"slice_id": ref, "kind": "table", "title": "Rows" if brief else clip(s.title), "tokens": extract.tokens(extract.open_focus(doc, ref))}
     units = windows(doc, SENTENCE if brief else WINDOW)
     if not units:
         return None
@@ -450,6 +450,8 @@ def focus(query, doc, ranked, role=False, brief=False):
         n, words = extract.tokens(text if s.id in picks else head + text), set(content_words(text))
         if any(len(words & t) > 0.6 * len(words) for t in told):  # a summary and the text it sums up say the same thing
             continue
+        if brief and used and len(words - own) < 2:  # only the name of the page again
+            continue
         if brief and used >= enough and s.id not in picks and not news(i):  # a new place that adds nothing asked for
             break
         if used and used + n > budget:
@@ -469,7 +471,8 @@ def focus(query, doc, ranked, role=False, brief=False):
         told.append(words)
         seen |= has[i]
     ref, first = extract.focus_id(list(picks.items())) + end, next(s for s in doc.slices if s.id == next(iter(picks)))
-    return {"slice_id": ref, "kind": "section", "title": clip(first.title.split(': ')[0].split(' > ')[-1]), "tokens": extract.tokens(extract.open_focus(doc, ref))}
+    heading = first.title.split(": ")[0].split(" > ")[-1]
+    return {"slice_id": ref, "kind": "section", "title": f"Section {number[1]}" if brief and (number := re.match(r"(\d+(?:\.\d+)+)\.? ", heading)) else clip(heading), "tokens": extract.tokens(extract.open_focus(doc, ref))}
 
 
 # ---------- web search ----------
@@ -644,7 +647,7 @@ def role_terms(role):
 
 RESULTS = 3  # the agent pays for every result it reads
 TABULAR = re.compile(r"\b(?:tables?|rows?|rank(?:ings?|ed)?|standings|census|registry)\b", re.I)  # one matching row settles these, so fewer pages do
-READ, LAST_CALL = 5, 20  # seconds we wait for one page, and seconds a slow official page may keep loading after that
+READ, LAST_CALL = 7, 20  # seconds we wait for one page, and seconds a slow official page may keep loading after that
 PATIENCE = 11  # seconds for searching and reading; ranking comes on top
 
 
@@ -929,6 +932,6 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     few = RESULTS
     top = found[0]
     if tabular and top.get("fit", 0) > 1.2:  # its rows match
-        sure = top["fit"] > 2.2 or sum(r["named"] for r in found[:RESULTS]) == 1
+        sure = top["fit"] > 2.2 or top["named"] and names(query, top["title"]) or sum(r["named"] for r in found[:RESULTS]) == 1
         few = 1 if sure and (top["named"] or not versions) else 2  # one page settles it: the right table, for the year or version asked about
     return [{k: r[k] for k in ("url", "title", "date", "trust", "why")} | {"title": extract.scrub(r["title"])[0][:90] or r["url"]} for r in found[:few]]

@@ -16,6 +16,7 @@ ALLOW_PRIVATE = os.environ.get("ALLOW_PRIVATE") == "1"  # local tests only
 
 
 KEPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache", "pages")
+BUSY = (429, 502, 503, 504)
 KEEP, ROOM, LARGEST = 43200, 1_000_000_000, 20_000_000  # seconds, bytes in all, bytes a file
 
 
@@ -226,7 +227,7 @@ class Fetcher:
                 plain = self.cache.get((url, account_key(account), False)) if render else None
                 plain = plain or (await asyncio.to_thread(kept, url) if account is None else None)
                 page = plain if plain and not self.needs_browser(plain) else await self._get(url, account, render)
-                if page.status >= 500:
+                if page.status >= 500 or page.status == 429:
                     return page
                 if page is not plain and account is None and (listing or page.is_pdf) and may_keep(url, page):
                     await asyncio.to_thread(keep, url, page)
@@ -236,7 +237,18 @@ class Fetcher:
             return self.cache[key]
 
     async def _get(self, url, account, render):
-        page = await self.request("GET", url, account, headers={"Accept": "text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8"})
+        accept = {"Accept": "text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8"}
+        try:
+            page = await self.request("GET", url, account, headers=accept)
+        except httpx.TransportError as e:
+            if isinstance(e, (httpx.TimeoutException, httpx.ConnectError)):  # asking again would only take as long, or find no host again
+                raise
+            page = None
+        if not page or page.status in BUSY:  # a dropped connection, or many questions at once: ask again after a moment
+            wait = page.headers.get("retry-after", "") if page else ""
+            if not wait or re.fullmatch(r"[0-3]", wait):
+                await asyncio.sleep(float(wait or 0.7))
+                page = await self.request("GET", url, account, headers=accept)
         if account and is_login_wall(page) and account.get("username") and account.get("password"):
             if await self.login(account):
                 page = await self.request("GET", url, account)

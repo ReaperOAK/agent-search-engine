@@ -1502,8 +1502,8 @@ def test_wrong_source_a_company_that_left_the_exchange_is_still_found():
 
 def test_a_tight_table_keeps_words_apart_and_columns_in_place():
     table = "Lead\n| Name   | Size |\n| --- | --- |\n| a \\| b | 2 |\n|  | 3 |\n| c |  |"
-    assert extract.tight(table) == "Lead\nName | Size\n-|-\na \\| b | 2\n|  | 3 |\n| c |  |"
-    assert extract.tight("| One |\n| --- |\n| x |") == "| One |\n|-|\n| x |"
+    assert extract.tight(table) == "Lead\nName | Size\n-|-\na \\| b | 2\n|  | 3 |\nc"
+    assert extract.tight("| One |\n| --- |\n| x |") == "| One |\n|-|\nx"
     start = time.perf_counter()
     extract.tight("| " + " " * 200_000 + "x |")
     assert time.perf_counter() - start < 1
@@ -1526,3 +1526,12 @@ def test_one_passage_that_stands_out_is_enough_for_a_cited_case(monkeypatch):
                             extract.open_focus(doc, finder.focus(query, doc, finder.rank_slices(query, doc.slices, 6), brief=True)["slice_id"]))[1]
     assert "must remove" in piece(0.5) and "private" not in piece(0.5)
     assert "must remove" in piece(1.2) and "private" in piece(1.2)
+
+
+def test_a_unit_in_the_first_row_does_not_hide_the_column_names():
+    rows = "".join(f"<tr><td>{n}</td><td>{a}</td><td>{b}</td></tr>" for n, a, b in (("Stock", "1,161", "1,552"), ("Total current assets", "32,908", "29,118"), ("Land", "5", "6")))
+    doc = extract.parse_html(f"<h1>Pump maker</h1><h2>Balance</h2><table><tr><td>($ in millions)</td><td></td><td></td></tr><tr><td>At December 31:</td><td>2023</td><td>2022</td></tr>{rows}</table>", "https://pumps.test/")
+    table = next(s for s in doc.slices if s.kind == "table")
+    picked, _ = finder.rows_for("Pump maker balance total current assets December 31 2023", table)
+    text = extract.tight(extract.part(table, picked))
+    assert "($ in millions)\n\nAt December 31: | 2023 | 2022\n-|-|-\nTotal current assets | 32,908 | 29,118" in text

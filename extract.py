@@ -810,10 +810,21 @@ def pieces(s):
     return split_up(s.kind, s.content)
 
 
+DATE = r"(\d{4}-\d{2}-\d{2}|\d{1,2} [A-Z][a-z]{2,8}\.? \d{4}|[A-Z][a-z]{2,8}\.? \d{1,2},? \d{4})"
+YEAR = re.compile(rf"(?:19|20)\d\d|{DATE}")
+
+
+def full(row):
+    """The cells of a row that hold something."""
+    return [x for c in row.split("|")[1:-1] if (x := c.strip())]
+
+
 def table_head(lines):
     """How many lines come before the first row of data: title, unit and column names."""
     top = next((i for i, x in enumerate(lines) if x.startswith("|")), 0)
     body = top + 2
+    if body < len(lines) - 1 and len(full(lines[top])) == 1 and len(names := full(lines[body])) > 2 and all(YEAR.fullmatch(x) or not re.search(r"\d", x) for x in names[1:]):
+        return body + 1  # the first row only says "in millions", the second one names the columns
     while body < min(len(lines) - 1, top + 5) and not re.match(r"\|\s*[^|\s][^|]*\|", lines[body]):  # filings spread column names over rows with no label
         body += 1
     # when the rows below have no label either, the first column is just empty and these were data
@@ -843,6 +854,8 @@ def part(s, picks, links=False):
         head = table_head(all_)
         rows = [all_[i] for i in sorted(picks) if head <= i < len(all_)]
         lead, names = [x for x in all_[:head] if x and not x.startswith("|")], [x for x in all_[:head] if x.startswith("|")]
+        if len(names) > 2 and len(unit := full(names[0])) == 1 and len(full(names[2])) > 2:  # "in millions" belongs above the column names
+            lead, names = lead + unit, [names[2], names[1], *names[3:]]
         lead = [y for x in map(functools.partial(LINK.sub, r"\1"), lead) if (y := ENDS.split(x)[0] if len(x) > 120 else x) and not (len(y) > 80 and y.endswith(".") and not UNITS.search(y))]  # a long sentence is the text above, not a title
         text = "\n".join([*lead, "", *filled(names, rows)]).strip()
         flat = squash(re.sub(r"\|(?: ?:?-+:? ?\|)*", " ", text))  # what a reader sees when the cells run together
@@ -895,16 +908,19 @@ def picked(s, ends):
 
 def tight(text):
     """A table without padding, long rulers and outer pipes. The spaces around inner pipes stay: without them the words of two cells read as one."""
-    out = []
+    out, ruled = [], False
     for line in text.split("\n"):
         if line.startswith("|"):
             cells = [x.strip() for x in re.split(r"(?<!\\)\|", line)[1:]]
             cells = cells[:-1] if cells[-1] == "" else cells
             if cells and all(re.fullmatch(r":?-{3,}:?", x) for x in cells):
+                ruled = True
                 line = "|".join("-" * len(cells)) if len(cells) > 1 else "|-|"
             else:
+                while ruled and len(cells) > 1 and not cells[-1]:  # a row may end early: the cells it lacks are empty
+                    cells.pop()
                 line = " | ".join(cells)
-                line = line if len(cells) > 1 and cells[0] and cells[-1] else f"| {line} |"
+                line = line if cells[0] and cells[-1] and (ruled or len(cells) > 1) else f"| {line} |"
         out.append(line)
     return "\n".join(out)
 
@@ -964,9 +980,6 @@ def iso(text):
         return d.date().isoformat() if 1990 < d.year < 2100 else None
     except (ValueError, OverflowError, TypeError):
         return None
-
-
-DATE = r"(\d{4}-\d{2}-\d{2}|\d{1,2} [A-Z][a-z]{2,8}\.? \d{4}|[A-Z][a-z]{2,8}\.? \d{1,2},? \d{4})"
 
 
 def find_date(tree):
