@@ -1578,15 +1578,29 @@ def test_a_caption_that_the_columns_repeat_is_left_out():
     assert "not population" in extract.open_focus(doc, ref(doc.slices[0]))
 
 
-def test_a_long_case_name_gets_its_short_form():
-    assert sources.short_name("Pump Makers v. Doe") == "Pump Makers v. Doe"
-    assert sources.short_name("North Harbour State Board of Public Education v. Doe") == "Doe"
-    assert sources.short_name("United States v. North Harbour Pump Makers and Sons") == "North Harbour Pump Makers and Sons"
+def test_a_case_named_in_the_question_goes_by_its_citation(monkeypatch):
+    async def load(fetcher, url):
+        return [{"citations": [{"cite": "12 U.S. 34"}], "file_name": "0034-01", "name_abbreviation": "Pump Makers v. Doe", "decision_date": "1901-02-03"}]
+    monkeypatch.setattr(sources, "load", load)
+    title = lambda q: asyncio.run(sources.case_law(None, q))[0]["title"]
+    assert title("Pump Makers v. Doe, 12 U.S. 34 (1901) ladder") == "12 U.S. 34"
+    assert title("12 U.S. 34 ladder") == "Pump Makers v. Doe, 12 U.S. 34"
 
 
-def test_one_publisher_does_not_fill_the_whole_reply():
-    page = lambda host, score, **more: {"url": f"https://{host}/{score}", "score": score, **more}
-    own = [page("news.maker.test", 2.1), page("www.maker.test", 2.0), page("maker.test", 1.9), page("maker.test", 1.8)]
-    urls = lambda found: [r["url"].split("/")[2] for r in finder.second_voice(found)[:3]]
-    assert urls([*own, page("reference.test", 1.7, exact=True)]) == ["news.maker.test", "www.maker.test", "reference.test"]
-    assert urls([*own, page("reference.test", 1.7)]) == urls([*own, page("reference.test", 0.9, exact=True)]) == ["news.maker.test", "www.maker.test", "maker.test"]
+def test_a_page_we_read_beats_a_document_we_only_have_a_snippet_of(monkeypatch):
+    text = "The Mark 4 pump is named after Ann Lee, who built the first one in 1911."
+    async def search(client, query, days=None, n=8, domains=(), depth="advanced"):
+        return [{"url": u, "title": "Mark 4 pump", "date": None, "text": text, "base": b} for u, b in (("https://one.test/leaflet.pdf", 0.6), ("https://two.test/mark-4", 0.5))]
+    class Pages(Saved):
+        client = None
+
+        async def get(self, url, *a, **k):
+            page = await super().get(url)
+            page.ctype = "application/pdf" if url.endswith("pdf") else page.ctype
+            return page
+    monkeypatch.setattr(finder, "tavily", search)
+    monkeypatch.setattr(finder, "work", lambda job, *a: asyncio.to_thread(job, *a))
+    monkeypatch.setattr(finder, "rerank", lambda q, texts: [0.5 for _ in texts])
+    monkeypatch.setattr(finder.sources, "CONNECTORS", ())
+    pages = Pages({"https://one.test/leaflet.pdf": "x", "https://two.test/mark-4": f"<title>Mark 4 pump</title><h1>Mark 4 pump</h1><p>{text}</p>"})
+    assert asyncio.run(finder.find(pages, "mark 4 pump namesake"))[0]["url"] == "https://two.test/mark-4"

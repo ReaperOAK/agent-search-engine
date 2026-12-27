@@ -268,7 +268,7 @@ def rows_for(query, s, page=""):
     """The rows whose label the query names, with the heading each row sits under, and how well they fit."""
     lines = extract.pieces(s)
     head, want, about = extract.table_head(lines), set(content_words(DAY.sub(" ", query))), set(content_words(page))
-    scored, group, literal = [], None, False
+    scored, group, literal, labels = [], None, False, [extract.label_of(x).lower() for x in lines[head:]]
     plain = lambda t: " ".join(re.findall(r"[a-z]+", t.lower()))
     said = f" {plain(query)} "
     for i in range(head, len(lines)):
@@ -283,7 +283,7 @@ def rows_for(query, s, page=""):
         hit = words & want
         if hit:
             literal = literal or len(words) > 1 and f" {plain(label)} " in said  # "Total assets", as asked
-            scored.append((len(hit) / len(words), len(hit), i, group, frozenset(words - about), hit if len(words) > 1 and f" {plain(label)} " in said else None, hit))
+            scored.append((len(hit) / len(words), len(hit), i, group if labels.count(label.lower()) > 1 else None, frozenset(words - about), hit if len(words) > 1 and f" {plain(label)} " in said else None, hit))
     sure = [x for x in scored if x[0] >= 0.6] or [x for x in scored if x[0] >= 0.3]
     if not sure:
         return [], 0
@@ -410,7 +410,7 @@ def focus(query, doc, ranked, role=False, brief=False):
         if rows and (ranked[0].kind == "table" or worth > 1.9):
             cols = extract.named_columns(query, s, rows) if brief else None
             ref = extract.focus_id([(s.id, rows)], cols) + end
-            return {"slice_id": ref, "kind": "table", "title": ("Rows, some columns" if cols else "Rows") if brief else clip(s.title), "tokens": extract.tokens(extract.open_focus(doc, ref))}
+            return {"slice_id": ref, "kind": "table", "title": ("Some columns" if cols else "") if brief else clip(s.title), "tokens": extract.tokens(extract.open_focus(doc, ref))}
     units = windows(doc, SENTENCE if brief else WINDOW)
     if not units:
         return None
@@ -473,6 +473,8 @@ def focus(query, doc, ranked, role=False, brief=False):
         seen |= has[i]
     ref, first = extract.focus_id(list(picks.items())) + end, next(s for s in doc.slices if s.id == next(iter(picks)))
     heading = first.title.split(": ")[0].split(" > ")[-1]
+    if brief and heading.lower() in query.lower():  # the one piece of the one page, just as asked: a label would tell the agent its own words
+        heading = ""
     return {"slice_id": ref, "kind": "section", "title": number[1] if brief and (number := re.match(r"(\d+(?:\.\d+)+)\.? ", heading)) else clip(heading), "tokens": extract.tokens(extract.open_focus(doc, ref))}
 
 
@@ -490,14 +492,14 @@ def untracked(url):
 
 
 async def tavily(client, query, days=None, n=8, domains=(), depth="advanced"):
-    """Search results, and in `hint` the names a search summary mentions. Results are kept on disk for half a day: searches are metered."""
+    """Search results, and in `hint` the names a search summary mentions. Results are kept on disk for a day: searches are metered."""
     body = {"query": re.sub(r"\s+", " ", query)[:390], "max_results": n, "search_depth": depth, "include_published_date": True, "include_answer": "basic"}
     if days:
         body["start_date"] = date.fromordinal(date.today().toordinal() - days).isoformat()
     if domains:
         body["include_domains"] = list(domains)
     kept = os.path.join(CACHE, hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest() + ".json")
-    if os.path.exists(kept) and time.time() - os.path.getmtime(kept) < 43200:
+    if os.path.exists(kept) and time.time() - os.path.getmtime(kept) < 86400:
         with open(kept, encoding="utf8") as f:
             data = json.load(f)
     else:
@@ -772,16 +774,6 @@ def one_of_each(found):
     return kept
 
 
-def second_voice(found):
-    """When one publisher fills the whole reply, the last place goes to the reference page with the very title asked for, if it is close."""
-    owner = lambda r: ".".join((urlsplit(r["url"]).hostname or "").split(".")[-2:])
-    if len(found) > RESULTS and len({owner(r) for r in found[:RESULTS]}) == 1:
-        other = next((r for r in found[RESULTS:] if r.get("exact") and owner(r) != owner(found[0]) and r["score"] > found[RESULTS - 1]["score"] - 0.4), None)
-        if other:
-            return [*found[:RESULTS - 1], other, *(r for r in found[RESULTS - 1:] if r is not other)]
-    return found
-
-
 async def find(fetcher, query, role=None, freshness=None, source=None, account=None):
     started, days = time.monotonic(), (freshness or {}).get("max_age_days")
     hint, wants = role_terms(role)
@@ -921,6 +913,8 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
             why.append("could not be opened")
         if r.get("slow"):
             s -= 0.2 if r.get("own") else 0.4
+        elif not body and not site and not r.get("primary"):  # a PDF, say: only its snippet was read, and a snippet promises more than a page
+            s -= 0.1
         if r.get("wall"):
             why.append("needs a login")
         r["score"], r["trust"] = s, round(max(0.05, min(0.99, r.get("trust") if r.get("primary") else trust)), 2)
@@ -932,7 +926,7 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
         if query.isascii() and re.match(r"/(?!en\b)[a-z]{2}(?:-[a-z]{2,4})?/", urlsplit(r["url"]).path, re.I) and re.search(r"[^\x00-\u024f\u2000-\u2fff]{3}", r["title"]):
             r["score"] -= 0.6  # a translation
         r["first_hand"], r["grams"] = bool(first and not spam), grams[i]
-    found = second_voice(one_of_each(sorted(found, key=lambda r: -r["score"])))
+    found = one_of_each(sorted(found, key=lambda r: -r["score"]))
     if found[0].get("primary"):  # the source itself: copies and retellings add nothing but reading
         found = [r for r in found if r.get("primary") or sources.at_home(r["url"], query) or urlsplit(r["url"]).hostname == urlsplit(found[0]["url"]).hostname]
         if found[0].get("alone"):  # exactly the page asked for, by number, date or name: its neighbours on that site are not the answer
@@ -945,4 +939,6 @@ async def find(fetcher, query, role=None, freshness=None, source=None, account=N
     if tabular and top.get("fit", 0) > 1.2:  # its rows match
         sure = top["fit"] > 2.2 or top["named"] and names(query, top["title"]) or sum(r["named"] for r in found[:RESULTS]) == 1
         few = 1 if sure and (top["named"] or not versions) else 2  # one page settles it: the right table, for the year or version asked about
+    if few == 1 or len(found) == 1 and top.get("primary"):  # nothing to choose from, so nothing to say about the choice
+        top["why"] = ""
     return [{k: r[k] for k in ("url", "title", "date", "trust", "why")} | {"title": extract.scrub(r["title"])[0][:90] or r["url"]} for r in found[:few]]

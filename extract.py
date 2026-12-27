@@ -424,7 +424,7 @@ def chart_json(text):
     return ZERO_WIDTH.sub("", squash("; ".join(notes)) + "".join(f"\n{n}: " + ", ".join(f"{x[i]}" if k in ("data", "values", "value", "y") else f"{k} {x[i]}" for k, x in lists if x is not names) for i, n in enumerate(names))), said
 
 
-FURNITURE = re.compile(r"^table of contents$|^see (?:accompanying )?notes to|^the accompanying notes|integral part of", re.I)
+FURNITURE = re.compile(r"^table of contents$|^available (?:formats|downloads)$|^see (?:accompanying )?notes to|^the accompanying notes|integral part of", re.I)
 UNITS = re.compile(r"\b(?:in|dollars in|amounts in) (?:thousands|millions|billions)\b|\bexcept (?:per[- ]share|share)|\bper (?:month|seat|user|minute)\b", re.I)
 
 
@@ -580,9 +580,10 @@ def parse_html(html, url, css="", css_partial=False):
                         nonlocal_cut(k)
                         near = [x for t in recent[-6:] for x in t.split("\n") if len(x) < 200 and not FURNITURE.search(x)]
                         unit = next((x for x in reversed(near) if UNITS.search(x)), "")
+                        above = near[-1:]
                         near = [x for x in near if 6 < len(x) and x != unit and not x.startswith("- ") and len(LINK.sub("", x)) > 6 and not re.fullmatch(r"[\W\d]+", x)]
-                        name = next((x for x in near if re.search(r"statements?|sheets?|schedule|summary|table", x, re.I)), near[-1] if near else "")
-                        title = lead or name or (path[-1][1] if path else "Table")
+                        name = next((x for x in near if re.search(r"statements?|sheets?|schedule|summary|table", x, re.I)), near[-1] if near[-1:] == above and above else "")  # a list right above is not a title, nor is what comes before the list
+                        title = lead or name or next((h[1] for h in reversed(path) if not FURNITURE.search(h[1])), "Table")
                         if path and path[-1][1] in PARTS or re.match(r"\W*v \W*t \W*e\b", clean[0][0]):  # a box of links
                             title = "Navigation"
                         sheet = table_md(clean)
@@ -861,8 +862,9 @@ def named_columns(query, s, picks):
     return sorted(asked | labels) if asked - labels and sum(len(x[k]) for x in grid for k in left) > 4 * WIDE else None
 
 
-WIDE = 25  # tokens that unnamed columns must cost before we leave them out
+WIDE = 15  # tokens that unnamed columns must cost before we leave them out
 CAPTION = re.compile(r"^(?:\d{1,3} )?((?:consolidated )?(?:balance sheets?|(?:income )?statements?(?: of (?:[a-z]+ ){0,4}[a-z]+?)?)) (?:[A-Z][\w&.,'-]* ){1,8}(?i:and (?:its )?(?:consolidated )?subsidiar\w+(?: companies)?)$", re.I)
+EXCEPT, SHARES = re.compile(r",? except [^()]{1,120}(?=\)|$)", re.I), re.compile(r"\bshares?\b|\bpar value\b|\bstock\b|\bdividend", re.I)  # "in millions, except per share amounts" matters to rows about shares
 CROSS = re.compile(r" \((?:see )?Sections? \d[\d.]*(?: of \[[\w-]+\])?\)")
 
 
@@ -883,6 +885,8 @@ def part(s, picks, links=False, cols=None):
         if len(names) > 2 and len(unit := full(names[0])) == 1 and len(full(names[2])) > 2:  # "in millions" belongs above the column names
             lead, names = lead + unit, [names[2], names[1], *names[3:]]
         lead = [y for x in map(functools.partial(LINK.sub, r"\1"), lead) if (y := ENDS.split(x)[0] if len(x) > 120 else x) and not (len(y) > 80 and y.endswith(".") and not UNITS.search(y))]  # a long sentence is the text above, not a title
+        if not any(SHARES.search(x) for x in rows):
+            lead = [EXCEPT.sub("", x) if UNITS.search(x) else x for x in lead]
         lead = [m[1] if (m := CAPTION.match(x)) else x for x in lead]  # the page number and the company around the name of a statement
         text = "\n".join([*lead, "", *filled(names, rows, cols)]).strip()
         return s.content if reads_as_order(text) else text  # leaving out rows, columns or sentences must not make a new order
@@ -979,7 +983,7 @@ def open_focus(doc, slice_id):
         if s.kind == "table" and out and text.split("\n")[0] in out[-1]:  # the line above a table is also its title
             text = text.partition("\n")[2].strip()
         caption, _, table = text.partition("\n\n")
-        if known and s.kind == "table" and "|" not in caption and table.startswith("|") and telling(caption) <= telling(doc.title + " " + table.split("\n")[0]) and not reads_as_order("\n\n".join([*out, table])):
+        if known and len(refs) == 1 and s.kind == "table" and "|" not in caption and table.startswith("|") and telling(caption) <= telling(doc.title + " " + table.split("\n")[0]) and not reads_as_order(table):  # the table is all we return
             text = table  # "Population by state" over a column "Population" and a column "State"
         if known and not out:
             text = text.removeprefix(f"## {head.split(' > ')[-1]}\n") or text

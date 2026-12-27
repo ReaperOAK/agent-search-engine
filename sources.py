@@ -102,13 +102,8 @@ async def recent_opinion(fetcher, query, vol):
     return []
 
 
-def short_name(name):
-    """A long case name in the short form lawyers use: one party, the one with the shorter name, but never "United States"."""
-    sides = [x for x in name.split(" v. ") if x not in ("United States", "State", "People", "Commonwealth")]
-    return name if len(name) <= 40 or not sides else min(sides, key=len)
-
-
 async def case_law(fetcher, query):
+    """An opinion by its citation. The title leaves out the names of the parties when the question gives them, like "RFC 9111" for a standard."""
     out = []
     for vol, rep, page in re.findall(r"\b(\d{1,4}) ((?:F\.|U\.|S\.)[A-Za-z0-9. ]{0,12}?) (\d{1,5})\b", query)[:3]:
         slug = REPORTERS.get(re.sub(r"[^a-z0-9]", "", rep.lower()))
@@ -119,7 +114,7 @@ async def case_law(fetcher, query):
             continue
         for c in await load(fetcher, f"https://static.case.law/{slug}/{vol}/CasesMetadata.json") or []:
             if any(x["cite"].split()[-1] == page and x["cite"].startswith(vol) for x in c["citations"]):
-                out.append({"url": f"https://static.case.law/{slug}/{vol}/html/{c['file_name']}.html", "title": f"{short_name(c['name_abbreviation'])}, {vol} {rep} {page}",
+                out.append({"url": f"https://static.case.law/{slug}/{vol}/html/{c['file_name']}.html", "title": f"{vol} {rep} {page}" if all(x.lower() in query.lower() for x in c["name_abbreviation"].split(" v. ")) else f"{c['name_abbreviation']}, {vol} {rep} {page}",
                             "date": c["decision_date"] if len(c["decision_date"]) == 10 else None, "trust": 0.97,
                             "why": "The opinion.", "text": query, "primary": 2})
     return out
